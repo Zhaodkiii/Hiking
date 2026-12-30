@@ -14,11 +14,12 @@ struct RecordingPermissionSheet: View {
 
     var body: some View {
         let state = session.recordingPermissions
+        let hasBackground = state.location == .authorizedAlways
         let height: CGFloat = 492 + (state.liveActivities == nil ? 0 : 76)
             + (state.canStart && session.supportsRecovery ? 94 : 0)
         VStack(spacing: 0) {
             HStack {
-                Image(systemName: state.canStart ? "checkmark" : "location.slash.fill")
+                Image(systemName: hasBackground ? "checkmark" : "location.slash.fill")
                     .font(.title2.bold()).foregroundStyle(Color.trailPrimary)
                     .frame(width: 48, height: 48).background(Color.trailWash, in: Circle())
                 Spacer()
@@ -30,15 +31,15 @@ struct RecordingPermissionSheet: View {
             }.padding(.bottom, 14)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(state.canStart ? L10n.ui("后台定位已开启") : L10n.ui("后台定位权限"))
+                    Text(hasBackground ? L10n.ui("后台定位已开启") : L10n.ui("后台定位权限"))
                         .font(.title.bold())
-                    Text(state.canStart
+                    Text(hasBackground
                          ? L10n.ui("定位权限已设为「始终允许」。锁屏或切换应用后，也能继续记录徒步轨迹。")
                          : L10n.ui("请将定位权限设为「始终允许」后再记录。"))
                         .font(.body).foregroundStyle(.secondary).lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                     Divider()
-                    RecordingMotionPermission(openSettings: openSettings)
+                    RecordingMotionPermission(openSettings: openSettings, access: session.motionAccess)
                     if state.canStart && session.supportsRecovery {
                         Divider()
                         Toggle(isOn: Binding(get: { session.autoResumeEnabled }, set: session.setAutoResume)) {
@@ -218,21 +219,29 @@ struct RecordingLocationAccessSheet: View {
         .background(.white, in: RoundedRectangle(cornerRadius: 28))
     }
 
-    @State private var contentHeight: CGFloat = 385
+    @State private var contentHeight: CGFloat = 540
 
     private var backgroundContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.ui("后台定位权限")).font(.title3.bold())
-            explanation.font(.subheadline).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-            Button(L10n.ui("快速设置")) {
-                if session.needsAlwaysSettings { openSettings() }
-                else { session.requestRecordingAuthorization() }
-            }
-            .buttonStyle(RecordingPermissionButton())
-            .disabled(scene != .active)
-            .accessibilityIdentifier("recording.permissions.primary")
+            // Basic access is resolved before this sheet appears.
+            RecordingPermissionSection(
+                title: L10n.ui("位置权限"),
+                explanation: Text(L10n.ui("用于在地图上显示当前位置，并记录沿途轨迹。")),
+                state: .granted
+            )
             Divider().padding(.vertical, 4)
-            RecordingMotionPermission(openSettings: openSettings)
+            RecordingPermissionSection(
+                title: L10n.ui("后台定位权限"),
+                explanation: explanation,
+                state: session.recordingPermissions.location == .authorizedAlways
+                    ? .granted : .action(L10n.ui("快速设置"), {
+                        if session.needsAlwaysSettings { openSettings() }
+                        else { session.requestRecordingAuthorization() }
+                    }),
+                identifier: "recording.permissions.primary"
+            )
+            Divider().padding(.vertical, 4)
+            RecordingMotionPermission(openSettings: openSettings, access: session.motionAccess)
             settingsError
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,39 +283,71 @@ struct RecordingLocationAccessSheet: View {
     }
 }
 
-private struct RecordingPermissionButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.bold()).foregroundStyle(.white)
-            .padding(.horizontal, 24).frame(minHeight: 44)
-            .background(Color.trailPrimary, in: Capsule())
-            .opacity(configuration.isPressed ? 0.75 : 1)
+private struct RecordingPermissionSection: View {
+    enum State {
+        case granted, unavailable
+        case action(String, () -> Void)
+    }
+
+    let title: String
+    let explanation: Text
+    let state: State
+    var identifier = "recording.permissions.location"
+    @Environment(\.scenePhase) private var scene
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title3.bold())
+            explanation.font(.subheadline).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            Group {
+                switch state {
+                case .granted:
+                    Label(L10n.ui("已授权"), systemImage: "checkmark")
+                        .foregroundStyle(Color.trailPrimary)
+                        .padding(.horizontal, 20).frame(minWidth: 108, minHeight: 44)
+                        .background(Color.trailWash, in: Capsule())
+                case .action(let label, let action):
+                    Button(action: action) {
+                        Text(label).foregroundStyle(.white)
+                            .padding(.horizontal, 20).frame(minWidth: 108, minHeight: 44)
+                            .background(Color.trailPrimary, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(scene != .active)
+                case .unavailable:
+                    Text(L10n.ui("不可用")).foregroundStyle(.secondary)
+                        .frame(minWidth: 108, minHeight: 44)
+                        .background(Color.secondary.opacity(0.09), in: Capsule())
+                }
+            }
+            .font(.subheadline.bold())
+            .accessibilityIdentifier(identifier)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct RecordingMotionPermission: View {
     let openSettings: () -> Void
-    @StateObject private var access = RecordingMotionAccess()
+    @ObservedObject var access: RecordingMotionAccess
     @Environment(\.scenePhase) private var scene
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.ui("运动与健身")).font(.title3.bold())
-            Text(L10n.ui("录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。"))
-                .font(.subheadline).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-            switch access.status {
-            case .requestable:
-                Button(L10n.ui("去授权"), action: access.request)
-                    .accessibilityIdentifier("recording.permissions.motion")
-            case .denied:
-                Button(L10n.ui("去设置"), action: openSettings)
-            case .allowed:
-                Label(L10n.ui("已开启"), systemImage: "checkmark").foregroundStyle(Color.trailPrimary)
-            case .unavailable:
-                Text(L10n.ui("不可用")).foregroundStyle(.secondary)
-            }
+    private var state: RecordingPermissionSection.State {
+        switch access.status {
+        case .requestable: .action(L10n.ui("去授权"), access.request)
+        case .denied: .action(L10n.ui("去设置"), openSettings)
+        case .allowed: .granted
+        case .unavailable: .unavailable
         }
-        .buttonStyle(RecordingPermissionButton())
-        .disabled(scene != .active)
+    }
+
+    var body: some View {
+        RecordingPermissionSection(
+            title: L10n.ui("运动与健身"),
+            explanation: Text(L10n.ui("录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。")),
+            state: state,
+            identifier: "recording.permissions.motion"
+        )
         .onChange(of: scene) { if scene == .active { access.refresh() } }
         .onDisappear { access.stop() }
     }

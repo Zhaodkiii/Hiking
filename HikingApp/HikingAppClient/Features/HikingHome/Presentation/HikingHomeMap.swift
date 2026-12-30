@@ -12,7 +12,7 @@ struct HikingHomeMap: View {
     let preview: HomeBrowsePreview?
     var photoPin: HomePhotoPin? = nil
     let groups: [HomeExploreGroup]
-    var density: [HomeDensity] = []
+    var markers: [HikingDestination] = []
     let launch: HomeMapLaunch
     let region: String
     let loading: Bool
@@ -74,7 +74,7 @@ struct HikingHomeMap: View {
     }
 
     private var browse: HomeMapBrowse {
-        HomeMapBrowse(groups: search?.groups ?? groups, density: search == nil ? density : [], focus: liveGroup?.id ?? mapPreview?.focusID,
+        HomeMapBrowse(groups: search?.groups ?? groups, markers: search == nil ? markers : [], focus: liveGroup?.id ?? mapPreview?.focusID,
                       mode: liveGroup == nil ? .explore : .live,
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },

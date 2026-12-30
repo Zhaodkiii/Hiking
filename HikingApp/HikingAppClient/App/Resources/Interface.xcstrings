@@ -1,6 +1,60 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "用于在地图上显示当前位置，并记录沿途轨迹。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show your current position on the map and record your route."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于在地图上显示当前位置，并记录沿途轨迹。"
+          }
+        }
+      }
+    },
+    "位置权限": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置权限"
+          }
+        }
+      }
+    },
+    "已授权": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权"
+          }
+        }
+      }
+    },
     "运动与健身": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -37,20 +91,38 @@
         }
       }
     },
-    "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。": {
+    "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。": {
       "generatesSymbol": false,
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "During recording, step counts and relative altitude from the barometer help reduce GPS drift and estimate elevation gain. You can still record with GPS if you decline."
+            "value": "Motion & Fitness access is required to record a hike. Step counts and relative altitude from the barometer help reduce GPS drift and estimate elevation gain."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。"
+            "value": "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。"
+          }
+        }
+      }
+    },
+    "请开启「运动与健身」权限后再记录。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Motion & Fitness access before recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请开启「运动与健身」权限后再记录。"
           }
         }
       }
@@ -735,24 +807,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "分享数据"
-          }
-        }
-      }
-    },
-    "放大地图或点按聚合标记查看附近线路": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zoom in or tap a cluster to see nearby routes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "放大地图或点按聚合标记查看附近线路"
           }
         }
       }
@@ -1635,24 +1689,6 @@
           "stringUnit": {
             "state": "translated",
             "value": " · {1} 人预计前往"
-          }
-        }
-      }
-    },
-    " · {1}条": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · {1}"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " · {1}条"
           }
         }
       }
@@ -3543,24 +3579,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "{1} 分钟前更新"
-          }
-        }
-      }
-    },
-    "{1} 处": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Places: {1}"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1} 处"
           }
         }
       }
@@ -21799,20 +21817,20 @@
         }
       }
     },
-    "定位权限不可用，已暂停": {
+    "记录所需权限未开启，已暂停": {
       "generatesSymbol": false,
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paused · Location unavailable"
+            "value": "Paused · Required permission unavailable"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "定位权限不可用，已暂停"
+            "value": "记录所需权限未开启，已暂停"
           }
         }
       }

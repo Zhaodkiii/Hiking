@@ -57,7 +57,33 @@ struct DestinationAPI {
         var query = window.query
         query["region"] = region
         query["cursor"] = cursor
-        return try await get("map-window/", query: query, onCache: onCache)
+        let page: HomeWindowPage = try await get("map-window/", query: query, onCache: onCache)
+        guard cursor == nil else { return page }
+        let details = page.detailQueries(in: window)
+        guard !details.isEmpty else { return page }
+
+        // Never render a centroid as a destination, or preview a partial tile as the whole map.
+        let places = await HikingDiscoveryReader.$preview.withValue(nil) {
+            await withTaskGroup(of: [HikingDestination].self) { group in
+                for tile in details {
+                    group.addTask { [self] in
+                        var params = tile
+                        params["region"] = region
+                        let result: HomeWindowPage? = try? await get("map-window/", query: params)
+                        return result?.destinations ?? []
+                    }
+                }
+                var byID: [String: HikingDestination] = [:]
+                for await batch in group {
+                    for place in batch { byID[place.id] = place }
+                }
+                return byID.values.sorted { $0.id < $1.id }
+            }
+        }
+        try Task.checkCancellation()
+        guard !places.isEmpty else { throw DestinationAPIError.response }
+        return HomeWindowPage(items: [], destinations: window.layer == "places" ? places : [],
+                              markers: places, nextCursor: nil, clusters: nil)
     }
 
     func explore(query: String, region: String, cursor: String?,

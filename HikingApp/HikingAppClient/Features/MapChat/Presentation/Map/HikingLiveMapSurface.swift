@@ -327,6 +327,13 @@ struct HikingLiveMapSurface: HikingMapContent {
             }
             if let pin = annotation as? LiveHikePin { return LiveHikeInspector.view(pin, on: mapView) }
             if let marker = annotation as? HomeMarker {
+                if marker.pin.style != .route {
+                    let key = "home.place"
+                    let view = mapView.dequeueReusableAnnotationView(withIdentifier: key) as? HomePlaceMarkerView
+                        ?? HomePlaceMarkerView(annotation: marker, reuseIdentifier: key)
+                    view.bind(marker)
+                    return view
+                }
                 let key = "home.marker"
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: key) as? HomeMarkerView
                     ?? HomeMarkerView(annotation: marker, reuseIdentifier: key)
@@ -363,7 +370,7 @@ struct HikingLiveMapSurface: HikingMapContent {
             }
             if let marker = annotation as? HomeMarker, model.home.focus == nil {
                 mapView.deselectAnnotation(marker, animated: false)
-                viewport.select(marker, on: mapView, input: model.home, animated: !model.reduceMotion)
+                viewport.select(marker, input: model.home)
                 return
             }
             _ = model.layer.select(annotation, on: mapView)

@@ -6,7 +6,7 @@
 "NSSpeechRecognitionUsageDescription" = "仅在本机将语音转为可编辑的聊天草稿，不上传录音。";
 "NSPhotoLibraryUsageDescription" = "允许访问相册后，可以选择照片和视频进行预览与编辑。";
 "NSPhotoLibraryAddUsageDescription" = "允许保存到相册后，可以把拍摄和编辑结果保存到本机相册。";
-"NSMotionUsageDescription" = "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。";
+"NSMotionUsageDescription" = "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。";
 "NSLocationWhenInUseUsageDescription" = "用于在地图上显示当前位置，并在徒步时记录轨迹，包括锁屏时。";
 "NSLocationAlwaysAndWhenInUseUsageDescription" = "用于在锁屏或切换应用时记录徒步轨迹。开启自动续记后，位置变化可帮助恢复中断的记录。暂停或结束后停止轨迹采集。";
 "NSHealthShareUsageDescription" = "“在路上”读取“健康”中的训练类型、距离和 GPS 路线，方便你选择路线并保存到本机的“我的线路”。";

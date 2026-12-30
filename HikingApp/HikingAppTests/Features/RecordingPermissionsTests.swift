@@ -82,9 +82,46 @@ nonisolated final class RecordingPermissionsTests: XCTestCase {
         XCTAssertEqual(session.liveInteraction.sheet?.id, "locationAccess")
     }
 
+    @MainActor private final class MotionGrant {
+        var status: RecordingMotionAccess.Status = .requestable
+    }
+
+    @MainActor func testMotionRequiredForStartResumeAndContinuedRecording() {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = Locations()
+        manager.grant = .authorizedAlways
+        let motion = MotionGrant()
+        let access = RecordingMotionAccess(readStatus: { motion.status })
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory, motionAccess: access)
+        for status in [RecordingMotionAccess.Status.requestable, .denied, .unavailable] {
+            motion.status = status
+            session.startOrResumeFromButton()
+            XCTAssertEqual(session.liveInteraction.sheet?.id, "locationAccess")
+            session.liveInteraction.dismissSheet()
+            session.start()
+            XCTAssertNil(session.liveRecordID)
+            XCTAssertEqual(session.phase, .ready)
+        }
+        motion.status = .allowed
+        access.refresh()
+        XCTAssertEqual(session.phase, .ready)
+        session.start()
+        XCTAssertEqual(session.phase, .recording)
+        motion.status = .denied
+        access.refresh()
+        XCTAssertEqual(session.phase, .paused)
+        session.resume()
+        XCTAssertEqual(session.phase, .paused)
+        motion.status = .allowed
+        session.resume()
+        XCTAssertEqual(session.phase, .recording)
+        session.pause()
+    }
+
     @MainActor func testMissingLocationAlwaysRequiresAction() {
         for location in [CLAuthorizationStatus.notDetermined, .denied, .restricted] {
-            let permissions = RecordingPermissions(location: location, precise: true, liveActivities: true)
+            let permissions = RecordingPermissions(location: location, motionAllowed: true, precise: true, liveActivities: true)
             XCTAssertFalse(permissions.canStart)
         }
     }
@@ -92,14 +129,14 @@ nonisolated final class RecordingPermissionsTests: XCTestCase {
     @MainActor func testOnlyAlwaysAllowsRecordingRegardlessOfLiveActivities() {
         for location in [CLAuthorizationStatus.authorizedWhenInUse, .authorizedAlways] {
             for enabled: Bool? in [true, false, nil] {
-                let permissions = RecordingPermissions(location: location, precise: true, liveActivities: enabled)
+                let permissions = RecordingPermissions(location: location, motionAllowed: true, precise: true, liveActivities: enabled)
                 XCTAssertEqual(permissions.canStart, location == .authorizedAlways)
             }
         }
     }
 
     @MainActor func testReducedAccuracyDoesNotBlockStart() {
-        let permissions = RecordingPermissions(location: .authorizedAlways, precise: false, liveActivities: false)
+        let permissions = RecordingPermissions(location: .authorizedAlways, motionAllowed: true, precise: false, liveActivities: false)
         XCTAssertTrue(permissions.canStart)
     }
     @MainActor private func recovery(background: Bool = true) throws -> RecordingRecovery {
@@ -291,7 +328,11 @@ extension RecordingPermissionsTests {
             XCTFail("Timed out waiting for recording permission transition", line: line)
         }
         defer { window.isHidden = true; window.rootViewController = nil; runtime.stop() }
-        let record = HikingRecordingSession(locationManager: manager, storeDirectory: directory, recovery: settings)
+        let motion = MotionGrant()
+        motion.status = .denied
+        let access = RecordingMotionAccess(readStatus: { motion.status })
+        let record = HikingRecordingSession(locationManager: manager, storeDirectory: directory,
+                                             recovery: settings, motionAccess: access)
         mount(record)
         try await waitUntil {
             guard let drawer = window.rootViewController?.presentedViewController else { return false }
@@ -311,6 +352,21 @@ extension RecordingPermissionsTests {
         record.requestRecordingAuthorization()
         manager.grant = .authorizedAlways
         record.locationManagerDidChangeAuthorization(manager)
+        try await waitUntil {
+            guard let panel = window.rootViewController?.presentedViewController?.presentedViewController?.presentedViewController else { return false }
+            return panel.view.window != nil && !panel.isBeingPresented
+        }
+        XCTAssertEqual(record.phase, .ready)
+        XCTAssertNil(record.liveRecordID)
+        let preview = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: preview)
+        attachment.name = "MotionRequired"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        motion.status = .allowed
+        access.refresh()
         try await waitUntil { record.phase == .recording && record.liveInteraction.sheet == nil }
         record.pause()
         manager.grant = .authorizedWhenInUse

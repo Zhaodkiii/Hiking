@@ -70,11 +70,15 @@ struct RecordingSheetPresentation {
 
 private struct HikingMiniDetent: CustomPresentationDetent {
     static func height(in context: Context) -> CGFloat? {
-        max(context.dynamicTypeSize.isAccessibilitySize ? 104 : 72, context.maxDetentValue * 0.12)
+        HikingDrawer.miniHeight(available: context.maxDetentValue, typeSize: context.dynamicTypeSize)
     }
 }
 
 enum HikingDrawer {
+    static func miniHeight(available: CGFloat, typeSize: DynamicTypeSize) -> CGFloat {
+        max(typeSize.isAccessibilitySize ? 104 : 72, available * 0.12)
+    }
+
     static let mini = PresentationDetent.custom(HikingMiniDetent.self)
     static let standard = PresentationDetent.fraction(0.30)
 
@@ -385,7 +389,7 @@ struct HikingRecordingView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var containerHeight: CGFloat = 0
-    private var miniHeight: CGFloat { max(dynamicType.isAccessibilitySize ? 104 : 72, containerHeight * 0.12) }
+    private var miniHeight: CGFloat { HikingDrawer.miniHeight(available: containerHeight, typeSize: dynamicType) }
 
     private func publishedCard(_ reference: HikingPublishedReference) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -406,27 +410,27 @@ struct HikingRecordingView: View {
 
     private var recordingDrawer: some View {
         GeometryReader { proxy in
-            let compact = detent == Self.low
             let expanded = detent == .large
             let contentHeight = RecordingDrawerGeometry.contentHeight(
                 proxy.size.height, windowBottom: windowBottomInset, sheetBottom: proxy.safeAreaInsets.bottom)
+            // The selected detent can lag a drag. Switch to compact controls
+            // before the footer would overlap the metrics during the transition.
+            let compact = detent == Self.low || contentHeight < min(152, miniHeight + 64)
             Group {
                 if compact {
-                    compactCard
+                    compactCard.offset(y: 3.5).transition(.identity)
                 } else if !expanded, let record = previewRecord {
                     referenceCard(record)
                 } else if !expanded, !session.canResume, let reference = session.publishedReference {
                     publishedCard(reference)
                 } else {
-                    ScrollView {
-                        expandedContent(expanded: expanded).padding(.horizontal, 22).padding(.top, 4)
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        footer.background {
-                            Rectangle().fill(.regularMaterial)
-                                .padding(.bottom, min(0, contentHeight - proxy.size.height))
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            expandedContent(expanded: expanded).padding(.horizontal, 22).padding(.top, 4)
                         }
+                        footer.fixedSize(horizontal: false, vertical: true)
                     }
+                    .transition(.identity)
                 }
             }
             .padding(.top, 20)
@@ -651,7 +655,7 @@ struct HikingRecordingView: View {
             Button {
                 updateDrawerDetent(Self.middle)
             } label: {
-                HStack(alignment: .bottom, spacing: 4) {
+                HStack(alignment: .center, spacing: 4) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         let seconds = session.seconds
                         compactMetric(seconds < 600 ? "0" + duration(seconds) : duration(seconds), label: L10n.ui("耗时"))
@@ -677,7 +681,7 @@ struct HikingRecordingView: View {
     }
 
     private func compactMetric(_ value: String, unit: String = "", label: String) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value).font(.system(size: 24, weight: .bold)).monospacedDigit()
                 if !unit.isEmpty { Text(unit).font(.subheadline.bold()) }
@@ -768,7 +772,7 @@ struct HikingRecordingView: View {
                     }
                 }
                 if expanded || !paused || session.pauseReason == .user {
-                    if paused && session.elevationProfile.samples.isEmpty {
+                    if (paused || !expanded) && session.elevationProfile.samples.isEmpty {
                         Text(L10n.ui("暂无海拔数据")).font(.caption).foregroundStyle(.secondary)
                     } else {
                         HikingElevationChart(profile: session.elevationProfile, compact: !expanded)

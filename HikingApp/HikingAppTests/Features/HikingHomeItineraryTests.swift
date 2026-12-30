@@ -128,10 +128,13 @@ nonisolated final class HikingHomeGroupTests: XCTestCase {
         XCTAssertEqual(results.filtered(.medium).map(\.id), ["a"])
         XCTAssertTrue(results.filtered(.short).isEmpty)
         let groups = routes.map { HomeExploreGroup(place: nil, routes: [$0]) }
-        let overview = HomeMapCluster.make(groups, scale: 100_000)
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        map.setVisibleMapRect(.world, animated: false)
+        let overview = HomeMapPin.make(groups, on: map)
         XCTAssertEqual(overview.count, 1)
         XCTAssertEqual(overview.first?.groups.map(\.id), ["a", "b"])
-        XCTAssertEqual(HomeMapCluster.make(groups, scale: 1).count, 2)
+        map.setVisibleMapRect(MKMapRect(origin: point, size: .init(width: 1000, height: 1000)), animated: false)
+        XCTAssertEqual(HomeMapPin.make(groups, on: map).count, 2)
     }
 }
 
@@ -153,8 +156,10 @@ extension HikingHomeGroupTests {
         XCTAssertEqual(groups.map(\.id), ["place-p", "b", "place-q"])
         XCTAssertEqual(groups.map(\.target), ["place-p", "b", "place-q"])
         XCTAssertEqual(groups[0].routes.map(\.id), ["a", "c"])
-        let clusters = HomeMapCluster.make(groups, scale: 1)
-        XCTAssertEqual(clusters.first?.groups.map(\.id), ["place-p", "place-q"])
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        map.setCenter(try XCTUnwrap(groups.first?.coordinate), animated: false)
+        let pins = HomeMapPin.make(groups.filter { $0.place != nil }, on: map)
+        XCTAssertEqual(pins.map(\.id), ["place-p"])
         let trails = HomeExploreGroup.make(routes: page.items, places: places, layer: .routes, area: nil, distance: .all)
         XCTAssertEqual(trails.map(\.id), ["a", "b", "c"])
         let short = HomeExploreGroup.make(routes: Array(page.items.prefix(2)), places: places, layer: .places, area: nil, distance: .short)

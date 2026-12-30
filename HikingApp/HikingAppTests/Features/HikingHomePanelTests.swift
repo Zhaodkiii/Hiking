@@ -29,11 +29,11 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
         let rect = HomeMapFrame(center: .init(latitude: 31.3, longitude: 120.6), meters: 8000)
             .rect(size: CGSize(width: 390, height: 810), bottom: 0)
         let local = HomeWindow(rect: rect, distance: .all, layer: .mixed)
-        XCTAssertFalse(local.overview)
+        XCTAssertEqual(local.query["markers"], "direct")
         XCTAssertEqual(local.key, HomeWindow(rect: rect.offsetBy(dx: 1, dy: 1), distance: .all, layer: .mixed).key)
         XCTAssertNotEqual(local.key, HomeWindow(rect: rect, distance: .short, layer: .mixed).key)
         XCTAssertNotEqual(local.key, HomeWindow(rect: rect, distance: .all, layer: .routes).key)
-        XCTAssertTrue(HomeWindow(rect: .world, distance: .all, layer: .mixed).overview)
+        XCTAssertEqual(HomeWindow(rect: .world, distance: .all, layer: .mixed).query["markers"], "direct")
     }
 
     @MainActor func testFirstMapLayoutDoesNotBuildResults() async throws {

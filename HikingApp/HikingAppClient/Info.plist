@@ -85,7 +85,7 @@
 		</dict>
 	</array>
 	<key>NSMotionUsageDescription</key>
-	<string>During recording, OnTrail uses step counts and relative altitude to reduce GPS drift and estimate elevation gain. You can still record using GPS alone.</string>
+	<string>Motion &amp; Fitness access is required to record a hike. Step counts and relative altitude from the barometer help reduce GPS drift and estimate elevation gain.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Show your location on the map and record your hike, including when you lock your screen.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

@@ -58,15 +58,15 @@ nonisolated final class ChatPhotoUITests: XCTestCase {
         entry.tap()
         let start = app.buttons["recording.start"]
         XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        func capture(_ name: String) -> CGRect {
+        func capture(_ name: String, _ button: XCUIElement) -> CGRect {
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = name
             shot.lifetime = .keepAlways
             add(shot)
-            print("Drawer position", name, start.frame, app.frame)
-            return start.frame
+            print("Drawer position", name, button.frame, app.frame)
+            return button.frame
         }
-        let initial = capture("Initial")
+        let initial = capture("Initial", start)
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.71))
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.90))
         top.press(forDuration: 0.15, thenDragTo: bottom)
@@ -74,8 +74,22 @@ nonisolated final class ChatPhotoUITests: XCTestCase {
         XCTAssertTrue(compact.waitForExistence(timeout: 5))
         compact.tap()
         XCTAssertTrue(compact.waitForNonExistence(timeout: 5))
-        let restored = capture("Restored")
+        let restored = capture("Restored", start)
         XCTAssertEqual(initial.midY, restored.midY, accuracy: 1)
+        start.tap()
+        XCTAssertTrue(compact.waitForExistence(timeout: 5))
+        let metrics = capture("Compact", compact)
+        XCTAssertEqual(metrics.midX, app.frame.midX, accuracy: 1)
+        compact.tap()
+        let pause = app.buttons["recording.pause"]
+        XCTAssertTrue(pause.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let running = pause.frame
+        _ = capture("Running", pause)
+        pause.tap()
+        let resume = app.buttons["recording.resume"]
+        XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        _ = capture("Paused", resume)
+        XCTAssertEqual(running.midY, resume.frame.midY, accuracy: 1)
     }
 
     @MainActor func testRecordingMapRoundTrip() {

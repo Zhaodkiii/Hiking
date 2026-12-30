@@ -220,6 +220,67 @@ class SpatialCatalogTests(TestCase):
         self.assertIn(str(self.place.uuid),[p["id"] for p in data["destinations"]])
         self.assertFalse(client.get(CAT,{"places_only":"1"}).json()["data"]["routes"])
 
+    def test_direct_map_markers(self):
+        url = BASE + "map-window/"
+        query = dict(west=-180000, east=180000, south=-90000, north=90000,
+                     layer="places", markers="direct", overview="true")
+        def fetch(**kwargs):
+            return self.client.get(url, {**query, **kwargs}).json()["data"]
+        data = fetch()
+        self.assertNotIn("clusters", data)
+        self.assertEqual(data["items"], [])
+        marker = next(m for m in data["markers"] if m["id"] == str(self.place.uuid))
+        self.assertEqual(marker["center_lon"], self.place.center_lon)
+        self.assertEqual(marker["name"], self.place.name)
+        self.assertNotIn("guide", marker)
+        self.assertTrue(marker["published_route_count"])
+        self.assertFalse(fetch(region="nonexistent")["markers"])
+        self.assertNotIn("markers", fetch(layer="routes"))
+        self.route.status = Route.Status.WITHDRAWN
+        self.route.save(update_fields=["status"])
+        updated = next(m for m in fetch()["markers"] if m["id"] == marker["id"])
+        self.assertEqual(updated["published_route_count"], marker["published_route_count"] - 1)
+
+    def test_regional_markers_keep_dense_and_isolated_places_on_pan(self):
+        x, y = self.place.center_lon, self.place.center_lat
+        for i in range(12):
+            Destination.objects.create(name=f"Neighbor {i}", region_code=self.place.region_code,
+                                       center_lon=x, center_lat=y, status=Destination.Status.PUBLISHED)
+        far = Destination.objects.create(name="Isolated", region_code=self.place.region_code,
+                                         center_lon=x+4, center_lat=y, status=Destination.Status.PUBLISHED)
+
+        def markers(offset):
+            query = dict(west=int(x*1000)-5000+offset, east=int(x*1000)+5000+offset,
+                         north=int(y*1000)+8000, south=int(y*1000)-8000,
+                         layer="places", markers="direct", region=self.place.region_code)
+            data = self.client.get(BASE + "map-window/", query).json()["data"]
+            self.assertNotIn("clusters", data)
+            return [row["id"] for row in data["markers"]]
+
+        ids = markers(0)
+        self.assertEqual(ids, markers(100))
+        self.assertIn(str(self.place.uuid), ids)
+        self.assertIn(str(far.uuid), ids)
+        self.assertEqual(len(ids), 4)
+
+    def test_direct_markers_are_independent_of_pages(self):
+        x, y = self.place.center_lon, self.place.center_lat
+        Destination.objects.bulk_create([
+            Destination(name=f"Place {i}", region_code="POI", center_lon=x + i / 100,
+                        center_lat=y, status=Destination.Status.PUBLISHED) for i in range(25)
+        ])
+        query = dict(west=int(x*1000)-1, east=int(x*1000)+250,
+                     north=int(y*1000)+10, south=int(y*1000)-10,
+                     layer="places", markers="direct", region="POI")
+        url = BASE + "map-window/"
+        first = self.client.get(url, query).json()["data"]
+        second = self.client.get(url, dict(query, cursor=first["next_cursor"])).json()["data"]
+        ids = {m["id"] for m in first["markers"]}
+        self.assertEqual(len(first["destinations"]), 20)
+        self.assertTrue(ids.intersection(p["id"] for p in second["destinations"]))
+        self.assertNotIn("markers", second)
+        self.assertEqual(len(first["destinations"] + second["destinations"]), 25)
+
     def test_world_cache_honors_withdrawal(self):
         from .map_window import _overviews
         _overviews.clear()

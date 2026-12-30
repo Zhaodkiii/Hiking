@@ -4,7 +4,7 @@ import SwiftUI
 /// Inputs for the exploration layer of the shared MapKit surface.
 struct HomeMapBrowse {
     let groups: [HomeExploreGroup]
-    var density: [HomeDensity] = []
+    var markers: [HikingDestination] = []
     let focus: String?
     let mode: HikingMapActivity
     let satellite: Bool
@@ -41,26 +41,32 @@ struct HomeMapBrowse {
     }
 
     var markerGroups: [HomeExploreGroup] {
-        guard let selected = search?.selected else { return groups }
+        guard let selected = search?.selected else {
+            guard !markers.isEmpty else { return groups }
+            var ids = Set(groups.compactMap { $0.place?.id })
+            return groups + markers.compactMap {
+                ids.insert($0.id).inserted ? HomeExploreGroup(place: $0, routes: []) : nil
+            }
+        }
         // A focused route already has start/end pins.
         return selected.place == nil ? [] : [selected]
     }
 }
 
 final class HomeMarker: NSObject, MKAnnotation {
-    private(set) var cluster: HomeMapCluster
+    private(set) var pin: HomeMapPin
     @objc dynamic private(set) var coordinate: CLLocationCoordinate2D
     private(set) var routeColor: UIColor?
-    func update(_ next: HomeMapCluster, color: UIColor?) {
-        cluster = next
+    func update(_ next: HomeMapPin, color: UIColor?) {
+        pin = next
         routeColor = color
         if coordinate.latitude != next.coordinate.latitude || coordinate.longitude != next.coordinate.longitude {
             coordinate = next.coordinate
         }
     }
-    init(_ cluster: HomeMapCluster, routeColor: UIColor? = nil) {
-        self.cluster = cluster
-        self.coordinate = cluster.coordinate
+    init(_ pin: HomeMapPin, routeColor: UIColor? = nil) {
+        self.pin = pin
+        self.coordinate = pin.coordinate
         self.routeColor = routeColor
     }
 }
@@ -84,14 +90,8 @@ final class HomeMarkerView: MKAnnotationView {
 
     func bind(_ marker: HomeMarker) {
         annotation = marker
-        let groups = marker.cluster.groups
-        let many = groups.count > 1 || marker.cluster.density != nil
-        let label: String
-        if let bin = marker.cluster.density {
-            label = bin.routes > 0 ? L10n.ui("{1} 条线路", "\(bin.routes)") : L10n.ui("{1} 个地点", "\(bin.places)")
-        } else {
-            label = many ? L10n.ui("{1} 处", "\(groups.count)") : (groups.first?.label ?? "")
-        }
+        let groups = marker.pin.groups
+        let label = groups.count > 1 ? L10n.ui("{1} 条线路", "\(groups.count)") : (groups.first?.label ?? "")
         var config = UIButton.Configuration.filled()
         config.baseBackgroundColor = .systemBackground
         config.baseForegroundColor = .label
@@ -99,11 +99,7 @@ final class HomeMarkerView: MKAnnotationView {
         config.contentInsets = .init(top: 6, leading: 9, bottom: 6, trailing: 10)
         config.attributedTitle = AttributedString(label, attributes: AttributeContainer().font(UIFont.boldSystemFont(ofSize: 13)))
         config.titleLineBreakMode = .byTruncatingTail
-        if many || groups.first?.place != nil {
-            config.image = UIImage(systemName: many ? "square.stack.3d.up.fill" : "mountain.2.circle.fill")?
-                .withTintColor(.systemGreen, renderingMode: .alwaysOriginal)
-            config.imagePadding = 5
-        } else if let color = marker.routeColor {
+        if let color = marker.routeColor {
             config.image = UIImage(systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 8))?
                 .withTintColor(color, renderingMode: .alwaysOriginal)
             config.imagePadding = 4
@@ -114,7 +110,7 @@ final class HomeMarkerView: MKAnnotationView {
         badge.frame = CGRect(x: 0, y: (bounds.height-size.height)/2, width: bounds.width, height: size.height)
         centerOffset = CGPoint(x: 0, y: -bounds.height/2)
         accessibilityLabel = label
-        accessibilityIdentifier = "home.marker." + marker.cluster.id
+        accessibilityIdentifier = "home.marker." + marker.pin.id
     }
 }
 
@@ -224,9 +220,9 @@ final class HomeMarkerView: MKAnnotationView {
                 userFramed = true
                 map.setVisibleMapRect(frame.rect(size: map.bounds.size, bottom: input.bottom), animated: false)
             case .overview, .pending:
-                if case .overview = opening, !input.loading, input.groups.contains(where: { $0.coordinate != nil }) {
+                if case .overview = opening, !input.loading, input.markerGroups.contains(where: { $0.coordinate != nil }) {
                     userFramed = true
-                    fit(input.groups, on: map, animated: false, bottom: input.bottom)
+                    fit(input.markerGroups, on: map, animated: false, bottom: input.bottom)
                 } else if !framedOverview && input.region != nil {
                     framedOverview = true
                     map.setVisibleMapRect(HomeMapFrame.china.rect(size: map.bounds.size, bottom: input.bottom), animated: false)
@@ -271,22 +267,10 @@ final class HomeMarkerView: MKAnnotationView {
         reportRegion = true
     }
 
-    func select(_ marker: HomeMarker, on map: MKMapView, input: HomeMapBrowse, animated: Bool) {
-        let groups = marker.cluster.groups
-        if marker.cluster.density != nil {
-            beganPan()
-            let width = map.visibleMapRect.width * MKMetersPerMapPointAtLatitude(marker.coordinate.latitude)
-            let frame = HomeMapFrame(center: marker.coordinate, meters: min(1_500_000, max(20_000, width / 4)))
-            map.setVisibleMapRect(frame.rect(size: map.bounds.size, bottom: input.bottom), animated: animated)
-            return
-        }
-        if groups.count == 1 { input.select(groups[0]); return }
-        if groups.compactMap(\.coordinate).allSatisfy({ MKMapPoint($0).distance(to: MKMapPoint(marker.coordinate)) < 600 }) {
-            input.choose(groups)
-        } else {
-            beganPan()
-            fit(groups, on: map, animated: animated, bottom: input.bottom)
-        }
+    func select(_ marker: HomeMarker, input: HomeMapBrowse) {
+        let groups = marker.pin.groups
+        if groups.count == 1 { input.select(groups[0]) }
+        else { input.choose(groups) }
     }
 
     private static func visibleArea(_ map: MKMapView, bottom: CGFloat) -> MKMapRect {
@@ -427,48 +411,44 @@ final class HomeMarkerView: MKAnnotationView {
 
     private func render(_ map: MKMapView, input: HomeMapBrowse) {
         guard map.bounds.width > 0 else { return }
-        var clusters = HomeMapCluster.make(input.markerGroups, scale: map.visibleMapRect.width / map.bounds.width)
-        for bin in input.density {
-            let center = HikingCoordinates.display(.init(latitude: bin.lat, longitude: bin.lon))
-            clusters.append(HomeMapCluster(coordinate: center, groups: [], density: bin))
-        }
-        // Search and focused routes have their own overlays. Panning can change
-        // which badges are visible even when the cluster signature is unchanged.
+        let pins = HomeMapPin.make(input.markerGroups, on: map, bottom: input.bottom)
         let rect = map.visibleMapRect
         var badges: [(String, MKMapPoint)] = []
-        let routes = clusters.compactMap { cluster -> HikingPublishedRoute? in
-            guard input.search == nil, cluster.groups.count == 1,
-                  let group = cluster.groups.first, group.place == nil, group.routes.count == 1,
-                  rect.contains(MKMapPoint(cluster.coordinate)) else { return nil }
+        let routes = pins.compactMap { pin -> HikingPublishedRoute? in
+            guard input.search == nil, pin.groups.count == 1,
+                  let group = pin.groups.first, group.place == nil, group.routes.count == 1,
+                  rect.contains(MKMapPoint(pin.coordinate)) else { return nil }
             let route = group.routes[0]
-            badges.append((route.versionId, MKMapPoint(cluster.coordinate)))
+            badges.append((route.versionId, MKMapPoint(pin.coordinate)))
             return route
         }
         assignColors(badges)
         updatePreviews(routes, on: map)
-        func badgeIndex(_ cluster: HomeMapCluster) -> Int? {
-            guard input.search == nil, cluster.groups.count == 1, let group = cluster.groups.first,
+        func badgeIndex(_ pin: HomeMapPin) -> Int? {
+            guard input.search == nil, pin.groups.count == 1, let group = pin.groups.first,
                   group.place == nil, let route = group.routes.first else { return nil }
             return colorIndices[route.versionId]
         }
         var next = [String: HomeMarker]()
         var additions = [HomeMarker]()
-        for cluster in clusters {
-            let id = cluster.id
+        for pin in pins {
+            let id = pin.id
             guard next[id] == nil else { continue }
-            let color = badgeIndex(cluster).map { palette[$0] }
+            let color = badgeIndex(pin).map { palette[$0] }
             if let marker = markers.removeValue(forKey: id) {
-                let old = marker.cluster
-                let changed = old.groups.count != cluster.groups.count ||
-                    old.groups.first?.label != cluster.groups.first?.label ||
-                    old.density?.routes != cluster.density?.routes ||
-                    old.density?.places != cluster.density?.places || marker.routeColor != color
+                let old = marker.pin
+                let changed = old.groups.count != pin.groups.count ||
+                    old.groups.first?.label != pin.groups.first?.label ||
+                    old.style != pin.style || marker.routeColor != color
                 // Even a visually identical badge must open the latest route versions.
-                marker.update(cluster, color: color)
-                if changed { (map.view(for: marker) as? HomeMarkerView)?.bind(marker) }
+                marker.update(pin, color: color)
+                if changed, let view = map.view(for: marker) {
+                    (view as? HomePlaceMarkerView)?.bind(marker)
+                    (view as? HomeMarkerView)?.bind(marker)
+                }
                 next[id] = marker
             } else {
-                let marker = HomeMarker(cluster, routeColor: color)
+                let marker = HomeMarker(pin, routeColor: color)
                 additions.append(marker)
                 next[id] = marker
             }

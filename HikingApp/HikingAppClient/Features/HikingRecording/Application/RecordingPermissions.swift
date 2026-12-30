@@ -2,6 +2,7 @@ import CoreLocation
 
 struct RecordingPermissions: Equatable {
     let location: CLAuthorizationStatus
+    let motionAllowed: Bool
     let precise: Bool
     // nil means the feature is unavailable on this platform.
     let liveActivities: Bool?
@@ -14,7 +15,7 @@ struct RecordingPermissions: Equatable {
         case .denied: .denied
         case .restricted: .restricted
         case .authorizedWhenInUse: .background
-        case .authorizedAlways: .ready
+        case .authorizedAlways: motionAllowed ? .ready : .background
         @unknown default: .restricted
         }
     }

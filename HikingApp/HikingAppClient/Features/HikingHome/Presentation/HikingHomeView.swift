@@ -59,8 +59,7 @@ struct HikingHomeView: View {
     @State private var mapSnapshot: HomeMapSnapshot?
     @State private var spinnerKey: String?
     private var places: [HikingDestination] { mapSnapshot?.places ?? [] }
-    private var density: [HomeDensity]? { mapSnapshot?.density }
-    @State private var layer = HomeLayer.mixed
+    @State private var layer = HomeLayer.places
     @State private var area: MKMapRect?
     @State private var order = HomeRouteOrder.recommended
     private var window: HomeWindow? {
@@ -80,7 +79,6 @@ struct HikingHomeView: View {
               mapSnapshot.matches(window, region: region) else { return nil }
         return mapSnapshot
     }
-    private var clusters: [HomeDensity] { (isReady ? density : retainedMap?.density) ?? [] }
     @State private var nextCursor: String?
     @State private var recommendationFailed = false
     @State private var requestID: UUID?
@@ -154,7 +152,9 @@ struct HikingHomeView: View {
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
                         routePreview: selected?.route != nil && detent == .map && !searching,
                         browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
-            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: mapGroups, density: clusters, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: mapGroups,
+                          markers: (isReady ? mapSnapshot : retainedMap)?.markers ?? [], launch: launch, region: region,
+                          loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, requestedPlace: $requestedPlace, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
@@ -419,8 +419,8 @@ struct HikingHomeView: View {
                 }
             }
             HStack {
-                let count = density?.reduce(0) { $0 + $1.routes } ?? visible.reduce(0) { $0 + $1.routes.count }
-                let placeCount = density?.reduce(0) { $0 + $1.places } ?? visible.compactMap(\.place).count
+                let count = visible.reduce(0) { $0 + $1.routes.count }
+                let placeCount = visible.compactMap(\.place).count
                 let prefix = nextCursor == nil ? "" : L10n.ui("已加载 ")
                 let summary = count == 0 && placeCount > 0 ? L10n.ui("{1} 个地点", "\(placeCount)")
                     : (placeCount > 0 ? L10n.ui("{1} 个地点 · ", "\(placeCount)") : "") + L10n.ui("{1} 条线路", "\(count)")
@@ -430,22 +430,19 @@ struct HikingHomeView: View {
                     ForEach(HomeRouteOrder.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
                 }.pickerStyle(.menu)
             }.font(.subheadline.weight(.semibold))
-            if area != nil || layer != .mixed {
+            if area != nil || layer != .places {
                 HStack {
                     if area != nil { Button(L10n.ui("清除地图范围"), systemImage: "map") { restartMap() } }
-                    if layer != .mixed { Button(L10n.ui(layer.rawValue), systemImage: "xmark.circle") { layer = .mixed } }
+                    if layer != .places { Button(L10n.ui(layer.rawValue), systemImage: "xmark.circle") { layer = .places } }
                 }.font(.subheadline)
             }
-            if !clusters.isEmpty {
-                Label(L10n.ui("放大地图或点按聚合标记查看附近线路"), systemImage: "plus.magnifyingglass")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else if visible.isEmpty && nextCursor == nil && !recommendationFailed {
+            if visible.isEmpty && nextCursor == nil && !recommendationFailed {
                 ContentUnavailableView {
                     Label(L10n.ui("当前范围暂无结果"), systemImage: "map")
                 } description: {
                     Text(L10n.ui("试试放大搜索范围或调整筛选"))
                 } actions: {
-                    Button(L10n.ui("清除筛选")) { distance = .all; restartMap(); region = ""; layer = .mixed }
+                    Button(L10n.ui("清除筛选")) { distance = .all; restartMap(); region = ""; layer = .places }
                 }
             }
             ForEach(visible) { group in
@@ -664,9 +661,9 @@ struct HikingHomeView: View {
         do {
             let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
                 guard cursor == nil, selection == nil, routeKey == key, requestID == request,
-                      let cached = snapshot as? HomeWindowPage else { return }
+                      let cached = snapshot as? HomeWindowPage, cached.clusters == nil else { return }
                 mapSnapshot = HomeMapSnapshot(window: window, region: current, area: area,
-                                              items: cached.items, places: cached.destinations, density: cached.clusters)
+                                              items: cached.items, places: cached.destinations, markers: cached.markers ?? [])
                 nextCursor = cached.nextCursor
                 routes.complete(request, items: cached.items, cacheDate: date)
             }) {
@@ -683,7 +680,8 @@ struct HikingHomeView: View {
             moreFailed = false
             recommendationFailed = false
             mapSnapshot = HomeMapSnapshot(window: window, region: current, area: area,
-                                          items: items, places: destinations, density: page.clusters)
+                                          items: items, places: destinations,
+                                          markers: cursor == nil ? (page.markers ?? []) : (mapSnapshot?.markers ?? []))
             routes.complete(request, items: items, cacheDate: cacheDate)
             if let selection, !seen.contains(selection), !ids.contains(where: { "place-" + $0 == selection }) {
                 self.selection = nil
@@ -1109,7 +1107,7 @@ struct HomeMapSnapshot {
     let area: MKMapRect?
     let items: [HikingPublishedRoute]
     let places: [HikingDestination]
-    let density: [HomeDensity]?
+    let markers: [HikingDestination]
 
     func matches(_ next: HomeWindow, region: String) -> Bool {
         self.region == region && window.distance == next.distance && window.layer == next.layer &&

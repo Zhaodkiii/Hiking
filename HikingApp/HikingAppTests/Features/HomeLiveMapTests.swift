@@ -97,6 +97,84 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         XCTAssertEqual(map.centerCoordinate.latitude, 30, accuracy: 0.01)
     }
 
+    @MainActor func testDirectPlaceLabelsUseFullCountAndDotsKeepTheirOwnDestination() throws {
+        let json = """
+        {"items":[],"destinations":[],"markers":[
+        {"id":"p","name":"西湖","aliases":[],"region_code":"A","status":"published","revision":1,"published_route_count":3,"center_lon":120,"center_lat":30},
+        {"id":"q","name":"龙井村","aliases":[],"region_code":"A","status":"published","revision":1,"published_route_count":1,"center_lon":120,"center_lat":30}]}
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let page = try decoder.decode(HomeWindowPage.self, from: Data(json.utf8))
+        let places = try XCTUnwrap(page.markers)
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        map.setRegion(.init(center: .init(latitude: 30, longitude: 120), latitudinalMeters: 8000, longitudinalMeters: 8000), animated: false)
+        let groups = zip(places, [245.0, 365.0]).map { place, x in
+            HomeExploreGroup(place: place, routes: [], anchor: map.convert(CGPoint(x: x, y: 400), toCoordinateFrom: map))
+        }
+        var selected: [String] = []
+        let input = HomeMapBrowse(groups: groups, markers: places, focus: nil, mode: .explore,
+                                  satellite: false, location: nil, reset: 0, select: { selected.append($0.id) },
+                                  choose: { _ in XCTFail() }, updateArea: { _ in XCTFail() }, closePreview: {})
+        XCTAssertEqual(input.markerGroups.count, 2)
+        let pins = HomeMapPin.make(input.markerGroups, on: map)
+        XCTAssertEqual(pins.map(\.id), ["place-p", "place-q"])
+        guard pins.count == 2 else { return }
+        XCTAssertEqual(pins[1].style, .dot)
+        let viewport = HomeMapViewport()
+        let view = HomePlaceMarkerView(annotation: nil, reuseIdentifier: "test")
+        for pin in pins {
+            let marker = HomeMarker(pin)
+            view.bind(marker)
+            XCTAssertEqual(view.accessibilityIdentifier, "home.marker." + pin.id)
+            XCTAssertGreaterThanOrEqual(view.bounds.height, 44)
+            XCTAssertTrue(view.hitTest(CGPoint(x: view.bounds.midX, y: view.bounds.midY), with: nil) === view)
+            viewport.select(marker, input: input)
+        }
+        XCTAssertEqual(selected, ["place-p", "place-q"])
+        view.bind(HomeMarker(pins[0]))
+        XCTAssertTrue(view.accessibilityLabel?.contains("3") == true)
+    }
+
+    @MainActor func testRegionalLabelsLeaveSpaceForDotsAndExpandOnZoom() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let center = CLLocationCoordinate2D(latitude: 31, longitude: 120)
+        map.setRegion(.init(center: center, span: .init(latitudeDelta: 8, longitudeDelta: 5)), animated: false)
+        let groups = try [355, 386, 417, 590].enumerated().map { i, y in
+            let data = """
+            {"id":"\(i)","name":"山","aliases":[],"regionCode":"A","status":"published","revision":1,
+             "publishedRouteCount":\(i == 0 ? 8 : 1)}
+            """
+            let place = try JSONDecoder().decode(HikingDestination.self, from: Data(data.utf8))
+            let coordinate = map.convert(CGPoint(x: 195, y: y), toCoordinateFrom: map)
+            return HomeExploreGroup(place: place, routes: [], anchor: coordinate)
+        }
+        let pins = HomeMapPin.make(groups.reversed(), on: map)
+        XCTAssertEqual(pins.filter { $0.style != .dot }.map(\.id), ["place-0", "place-3"])
+        XCTAssertEqual(pins.filter { $0.style == .dot }.map(\.id), ["place-1", "place-2"])
+        XCTAssertEqual(pins.map(\.id), HomeMapPin.make(groups, on: map).map(\.id))
+        let rect = map.visibleMapRect
+        map.setVisibleMapRect(rect.insetBy(dx: rect.width * 0.375, dy: rect.height * 0.375), animated: false)
+        XCTAssertTrue(HomeMapPin.make(groups, on: map).contains { $0.id == "place-1" && $0.style != .dot })
+    }
+
+    @MainActor func testLegacyWideWindowRequestsRealPlacesWithinBounds() throws {
+        let data = """
+        {"items":[],"destinations":[],"clusters":[{"lon":120.1,"lat":31,"places":9},
+        {"lon":120.3,"lat":31.2,"places":3},{"lon":117,"lat":30,"places":1}]}
+        """
+        let page = try JSONDecoder().decode(HomeWindowPage.self, from: Data(data.utf8))
+        let window = HomeWindow(rect: nil, distance: .short, layer: .places)
+        let requests = page.detailQueries(in: window)
+        XCTAssertEqual(requests.count, 2)
+        for request in requests {
+            XCTAssertEqual(request["distance"], "short")
+            func value(_ key: String) throws -> Int { try XCTUnwrap(request[key].flatMap(Int.init)) }
+            XCTAssertLessThanOrEqual(try value("east") - value("west"), 3000)
+            XCTAssertLessThanOrEqual(try value("north") - value("south"), 3000)
+        }
+    }
+
     @MainActor func testSingleRoutePlaceAndEmptyPlaceBothKeepPlaceIdentity() throws {
         let data = """
         {"destinations":[
@@ -108,13 +186,14 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         let groups = HomeExploreGroup.make(routes: page.items, places: page.destinations,
                                            layer: .mixed, area: nil, distance: .all)
         let viewport = HomeMapViewport()
-        let map = MKMapView()
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        map.setRegion(.init(center: .init(latitude: 29, longitude: 116), span: .init(latitudeDelta: 12, longitudeDelta: 8)), animated: false)
         var selected: [String] = []
         let input = HomeMapBrowse(groups: groups, focus: nil, mode: .explore, satellite: false, location: nil, reset: 0,
                                   select: { selected.append($0.id) }, choose: { _ in XCTFail() },
                                   updateArea: { _ in }, closePreview: {})
-        for cluster in HomeMapCluster.make(groups, scale: 1) {
-            viewport.select(HomeMarker(cluster), on: map, input: input, animated: false)
+        for pin in HomeMapPin.make(groups, on: map) {
+            viewport.select(HomeMarker(pin), input: input)
         }
         XCTAssertEqual(selected, ["place-p","place-q"])
     }
@@ -193,7 +272,7 @@ extension HomeLiveMapTests {
         map.setRegion(.init(center: start, latitudinalMeters: 6000, longitudinalMeters: 6000), animated: false)
         coordinator.update(map, model: model)
         let markers = map.annotations.compactMap { $0 as? HomeMarker }
-        XCTAssertEqual(markers.map { $0.cluster.groups.count }.sorted(), [1, 2])
+        XCTAssertEqual(markers.map { $0.pin.groups.count }.sorted(), [1, 2])
         XCTAssertFalse(map.annotations.contains { $0.title == (L10n.usesChinese ? "起点" : "Start") || $0.title == (L10n.usesChinese ? "终点" : "Finish") })
         let lines = map.overlays.compactMap { $0 as? MKPolyline }
         XCTAssertEqual(lines.count, 2)
@@ -584,7 +663,7 @@ extension HomeLiveMapTests {
         let rect = HomeMapFrame(center: .init(latitude: 31.8, longitude: 117.2), meters: 60000)
             .rect(size: CGSize(width: 390, height: 810), bottom: 0)
         let window = HomeWindow(rect: rect, distance: .all, layer: .mixed)
-        let snapshot = HomeMapSnapshot(window: window, region: "", area: rect, items: [], places: [], density: nil)
+        let snapshot = HomeMapSnapshot(window: window, region: "", area: rect, items: [], places: [], markers: [])
         let pan = HomeWindow(rect: rect.offsetBy(dx: rect.width / 2, dy: 0), distance: .all, layer: .mixed)
         XCTAssertNotEqual(window.key, pan.key)
         XCTAssertTrue(snapshot.matches(pan, region: ""))
@@ -599,19 +678,27 @@ extension HomeLiveMapTests {
     @MainActor func testMapReusesSurvivingAnnotationAndClearsConfirmedEmptyResult() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let viewport = HomeMapViewport()
-        func update(_ bins: [HomeDensity]) -> [HomeMarker] {
-            let input = HomeMapBrowse(groups: [], density: bins, focus: nil, mode: .explore,
+        map.setRegion(.init(center: .init(latitude: 31, longitude: 119), span: .init(latitudeDelta: 10, longitudeDelta: 8)), animated: false)
+        func update(_ bins: [HikingDestination]) -> [HomeMarker] {
+            let input = HomeMapBrowse(groups: [], markers: bins, focus: nil, mode: .explore,
                                       satellite: false, location: nil, reset: 0, select: { _ in },
                                       choose: { _ in }, updateArea: { _ in XCTFail() }, closePreview: {})
             viewport.update(map, input: input, animated: false)
             return map.annotations.compactMap { $0 as? HomeMarker }
         }
-        let first = HomeDensity(lon: 117.2, lat: 31.8, routes: 3, places: 1)
-        let other = HomeDensity(lon: 120.6, lat: 31.3, routes: 8, places: 2)
+        func place(_ id: String, lon: Double, count: Int) throws -> HikingDestination {
+            let data = """
+            {"id":"\(id)","name":"西湖","aliases":[],"regionCode":"A","status":"published","revision":1,
+            "publishedRouteCount":\(count),"centerLon":\(lon),"centerLat":31}
+            """
+            return try JSONDecoder().decode(HikingDestination.self, from: Data(data.utf8))
+        }
+        let first = try place("p", lon: 117.2, count: 3)
+        let other = try place("q", lon: 120.6, count: 8)
         let marker = try XCTUnwrap(update([first]).first)
-        let changed = HomeDensity(lon: first.lon, lat: first.lat, routes: 5, places: 2)
+        let changed = try place("p", lon: 117.2, count: 5)
         XCTAssertTrue(update([other, changed]).contains { $0 === marker })
-        XCTAssertEqual(marker.cluster.density?.routes, 5)
+        XCTAssertEqual(marker.pin.groups.first?.place?.publishedRouteCount, 5)
         XCTAssertTrue(update([changed]).first === marker)
         XCTAssertTrue(update([]).isEmpty)
     }

@@ -26,7 +26,7 @@ struct HomeExploreGroup: Identifiable {
     var target: String { routes.count == 1 ? routes[0].id : id }
     var label: String {
         if let place {
-            return place.name + (routes.isEmpty ? "" : L10n.ui(" · {1}条", "\(routes.count)"))
+            return place.name + " " + L10n.ui("{1} 条线路", "\(place.publishedRouteCount)")
         }
         return routes.first?.homeMapLabel ?? ""
     }
@@ -47,7 +47,8 @@ struct HomeExploreGroup: Identifiable {
             }
         }
         if layer == .places || (layer != .routes && distance == .all) {
-            for place in places where (layer == .places || place.publishedRouteCount == 0) && seen.insert(place.id).inserted {
+            for place in places where layer == .places || place.publishedRouteCount == 0 {
+                guard distance == .all || place.publishedRouteCount > 0, seen.insert(place.id).inserted else { continue }
                 let group = Self(place: place, routes: [])
                 groups.append(group)
             }
@@ -82,35 +83,9 @@ struct HomeBrowsePreview {
     }
 }
 
-struct HomeMapCluster: Identifiable {
-    let coordinate: CLLocationCoordinate2D
-    var groups: [HomeExploreGroup]
-    var density: HomeDensity? = nil
-    var id: String { groups.first?.id ?? "density-\(coordinate.latitude)-\(coordinate.longitude)" }
-
-    static func make(_ groups: [HomeExploreGroup], scale: Double) -> [Self] {
-        var clusters = [Self]()
-        for group in groups {
-            guard let coordinate = group.coordinate else { continue }
-            let point = MKMapPoint(coordinate)
-            if let i = clusters.firstIndex(where: {
-                let other = MKMapPoint($0.coordinate)
-                let width = group.place == nil && $0.groups[0].place == nil ? 80.0 : 145.0
-                return abs(point.x - other.x) < width * scale && abs(point.y - other.y) < 44 * scale
-            }) {
-                clusters[i].groups.append(group)
-            } else {
-                clusters.append(Self(coordinate: coordinate, groups: [group]))
-            }
-        }
-        return clusters
-    }
-}
-
 /// Integer millidegrees give nearby pans a common cache key. Never transmit a GPS fix.
 struct HomeWindow: Equatable {
     let west, south, east, north: Int
-    let overview: Bool
     let distance, layer: String
 
     init(rect: MKMapRect?, distance: HomeDistance, layer: HomeLayer) {
@@ -128,7 +103,6 @@ struct HomeWindow: Equatable {
         guard let rect, !rect.isNull, !rect.isEmpty, rect.minY.isFinite, rect.maxY.isFinite, rect.width < MKMapRect.world.width * 0.65,
               rect.minX >= 0, rect.maxX <= MKMapRect.world.width else {
             (west,south,east,north) = (-180000,-90000,180000,90000)
-            overview = true
             return
         }
         let a = HikingCoordinates.wgs84(MKMapPoint(x:rect.minX,y:rect.maxY).coordinate, from:.gcj02)
@@ -144,24 +118,44 @@ struct HomeWindow: Equatable {
         south = edge(a.latitude,false,90000)
         east = edge(b.longitude,true,180000)
         north = edge(b.latitude,true,90000)
-        overview = max(east-west,north-south) > 3000
     }
 
     var query: [String:String] {
         ["west":String(west),"east":String(east),"north":String(north),"south":String(south),
-         "distance":distance,"layer":layer,"overview":overview ? "true" : "false"]
+         "distance":distance,"layer":layer,"markers":"direct"]
     }
     var key: String { query.sorted { $0.key < $1.key }.map(\.value).joined(separator: ":") }
-}
-
-nonisolated struct HomeDensity: Decodable, Sendable {
-    let lon, lat: Double
-    let routes, places: Int
 }
 
 nonisolated struct HomeWindowPage: Decodable, Sendable {
     let items: [HikingPublishedRoute]
     let destinations: [HikingDestination]
-    let clusters: [HomeDensity]?
+    let markers: [HikingDestination]?
     let nextCursor: String?
+    // Only older servers return an overview without any actual destinations.
+    nonisolated struct Cell: Decodable, Sendable {
+        let lon, lat: Double
+        let places: Int
+    }
+    let clusters: [Cell]?
+
+    func detailQueries(in window: HomeWindow) -> [[String: String]] {
+        guard markers == nil, items.isEmpty, destinations.isEmpty, window.layer != "routes",
+              let clusters else { return [] }
+        var remaining = clusters.filter { $0.places > 0 }.sorted { $0.places > $1.places }
+        var requests: [[String: String]] = []
+        // Legacy map-window returns real places only up to a 3° span.
+        while let cell = remaining.first, requests.count < 6 {
+            let x = Int((cell.lon * 1000).rounded()), y = Int((cell.lat * 1000).rounded())
+            let west = max(window.west, x - 1499), east = min(window.east, x + 1499)
+            let south = max(window.south, y - 1499), north = min(window.north, y + 1499)
+            remaining.removeAll {
+                abs($0.lon - cell.lon) < 1.49 && abs($0.lat - cell.lat) < 1.49
+            }
+            guard west < east, south < north else { continue }
+            requests.append(["west": String(west), "east": String(east), "north": String(north),
+                             "south": String(south), "layer": "places", "distance": window.distance])
+        }
+        return requests
+    }
 }

@@ -15,7 +15,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             initialOwner: RecordingRecovery.hasArmedDraft ? SessionSnapshotStore.recordingOwner() : nil)
         session.foregroundObserver = NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .sink { [weak session] _ in
-                MainActor.assumeIsolated { session?.cancelPendingWake() }
+                MainActor.assumeIsolated {
+                    session?.cancelPendingWake()
+                    session?.motionAccess.refresh()
+                }
             }
         return session
     }()
@@ -26,7 +29,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private var significantMonitoring = false
     @Published private(set) var resumedAfterInterruption = false
     var supportsRecovery: Bool { recovery?.supported == true }
-    var autoResumeEnabled: Bool { recovery?.enabled == true && manager.authorizationStatus == .authorizedAlways }
+    var autoResumeEnabled: Bool { recovery?.enabled == true && recordingPermissions.canStart }
     @Published private var requestedAlways = false
     var needsAlwaysSettings: Bool {
         manager.authorizationStatus == .denied ||
@@ -252,8 +255,18 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         cancelPendingWake()
         pendingRecovery = false
     }
+    let motionAccess: RecordingMotionAccess
+
+    private func recheckRecordingAccess() {
+        if phase == .recording && !usingTestTrack && !recordingPermissions.canStart {
+            pause(reason: .permissionDenied)
+        }
+        objectWillChange.send()
+    }
+
     var recordingPermissions: RecordingPermissions {
         RecordingPermissions(location: manager.authorizationStatus,
+                             motionAllowed: motionAccess.status == .allowed,
                              precise: manager.accuracyAuthorization == .fullAccuracy,
                              liveActivities: liveActivity.activitiesAllowed)
     }
@@ -281,13 +294,22 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil, backgroundWrites: Bool = false,
-         recovery: RecordingRecovery? = nil, initialOwner: Int64? = nil) {
+         recovery: RecordingRecovery? = nil, initialOwner: Int64? = nil,
+         motionAccess: RecordingMotionAccess? = nil) {
         self.recovery = recovery
         usesMotionSensors = storeDirectory == nil
+        #if DEBUG
+        // Isolated test stores simulate both GPS and motion without using device sensors.
+        self.motionAccess = motionAccess ?? (storeDirectory == nil
+            ? RecordingMotionAccess() : RecordingMotionAccess(readStatus: { .allowed }))
+        #else
+        self.motionAccess = RecordingMotionAccess()
+        #endif
         manager = locationManager
         mapAuthorization = locationManager.authorizationStatus
         liveActivity = HikingLiveActivityCoordinator(enabled: storeDirectory == nil)
         super.init()
+        self.motionAccess.onRefresh = { [weak self] in self?.recheckRecordingAccess() }
         if storeDirectory == nil { HikingOfflineRouteStore.shared.recording = self }
         referenceRevocation = NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)
             .sink { [weak self] notification in
@@ -388,7 +410,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private func request(_ action: Request) {
         guard store != nil || action == .map else { locationMessage = L10n.ui("本地轨迹库无法打开，请检查可用空间并重新打开应用。"); return }
         guard action == .map || recordingPermissions.canStart else {
-            locationMessage = L10n.ui("请将定位权限设为「始终允许」后再记录。")
+            locationMessage = manager.authorizationStatus == .authorizedAlways
+                ? L10n.ui("请开启「运动与健身」权限后再记录。")
+                : L10n.ui("请将定位权限设为「始终允许」后再记录。")
             return
         }
         pending = action
@@ -970,6 +994,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             CLLocationCoordinate2DIsValid($0.coordinate) && $0.horizontalAccuracy >= 0 &&
             $0.timestamp <= now.addingTimeInterval(2)
         }.sorted { $0.timestamp < $1.timestamp }
+        if phase == .recording && !recordingPermissions.canStart {
+            pause(reason: .permissionDenied)
+            return
+        }
         if waitingForWake, let latest = usable.last { resumeOnWake(latest, now: now) }
         if let latest = usable.last, now.timeIntervalSince(latest.timestamp) < 30,
            location.map({ latest.timestamp >= $0.timestamp }) ?? true {

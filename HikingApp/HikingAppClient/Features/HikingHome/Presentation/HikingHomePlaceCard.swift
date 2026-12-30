@@ -24,7 +24,7 @@ struct HikingHomePlaceCard: View {
                 if let summary = place.summary, !summary.isEmpty {
                     Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
-                if let center = place.center {
+                if place.publishedRouteCount == 0, let center = place.center {
                     HStack {
                         Button {
                             let item = MKMapItem(location: CLLocation(latitude: center.latitude, longitude: center.longitude),
@@ -103,10 +103,15 @@ struct HikingHomePlaceCard: View {
         }
     }
 
+    private func openPlace() {
+        if preview { navigate(.place(place)) }
+        else { focus("place-" + place.id) }
+    }
+
     private var title: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Button { navigate(.place(place)) } label: {
+                Button(action: openPlace) {
                     HStack {
                         Text(place.name).font(.title3.bold()).lineLimit(2)
                         Image(systemName: "chevron.right").font(.caption)
@@ -115,7 +120,10 @@ struct HikingHomePlaceCard: View {
                 Text(region).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            if !preview && !routes.isEmpty {
+            if !preview && place.publishedRouteCount > routes.count {
+                Button(L10n.ui("{1} 条线路", "\(place.publishedRouteCount)")) { focus("place-" + place.id) }
+                    .font(.subheadline.bold()).frame(minHeight: 44)
+            } else if !preview && !routes.isEmpty {
                 Button { withAnimation(.snappy) { expanded.toggle() } } label: {
                     HStack(spacing: 4) {
                         Text(L10n.ui("{1} 条线路", "\(routes.count)"))
@@ -140,7 +148,7 @@ struct HikingHomePlaceCard: View {
                     } else {
                         TabView {
                             ForEach(photos, id: \.self) { url in
-                                Button { navigate(.place(place)) } label: {
+                                Button(action: openPlace) {
                                     DestinationPhotoImage(url: url, pixels: 1280) { phase in
                                         if let image = phase.image { image.resizable().scaledToFill() }
                                         else if phase.error != nil { fallback(frame.size.height) }

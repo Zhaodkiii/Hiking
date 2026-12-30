@@ -1,10 +1,11 @@
 """Public map windows. Only indexed route starts and place centers enter the grid."""
 
 from collections import defaultdict
+from math import floor, log2
 
 from django.core.cache.backends.locmem import LocMemCache
-from django.db.models import Avg, Count, F, FloatField, Value
-from django.db.models.functions import Coalesce, Floor
+from django.db.models import Avg, Count, F, FloatField, Value, Window
+from django.db.models.functions import Coalesce, Floor, RowNumber
 from rest_framework import serializers
 
 from common.response import success_response
@@ -44,6 +45,7 @@ class WindowInput(serializers.Serializer):
     layer = serializers.ChoiceField(
         choices=["mixed", "places", "routes"], default="mixed"
     )
+    markers = serializers.ChoiceField(choices=["direct"], required=False)
     overview = serializers.BooleanField(default=False)
 
     def validate(self, data):
@@ -60,6 +62,34 @@ def grid(query, step):
         .annotate(n=Count("pk"), x=Avg("mx"), y=Avg("my"))
         .order_by("gx", "gy")
     )
+
+
+def place_markers(places, west, south, east, north):
+    """Distribute real, tappable destinations across the viewport independently of list paging."""
+    # Keep the best locations in each cell, never synthetic centroids. The
+    # client resolves final label collisions using the actual screen scale.
+    # Anchor cells to the world, so a small pan does not reshuffle the sample.
+    def cell_size(span, divisions):
+        return min(3.0, 2.0 ** floor(log2(span / divisions)))
+
+    ranked = places.annotate(
+        cell_rank=Window(
+            expression=RowNumber(),
+            partition_by=[
+                Floor(F("center_lon") / cell_size(east - west, 10)),
+                Floor(F("center_lat") / cell_size(north - south, 16)),
+            ],
+            order_by=[F("published_count").desc(), F("id").asc()],
+        )
+    ).filter(cell_rank__lte=3).order_by("cell_rank", "-published_count", "id")
+    rows = ranked.values(
+        "uuid", "name", "region_code", "center_lon", "center_lat",
+        "status", "revision", published_route_count=F("published_count"),
+    )[:300]
+    for row in rows:
+        row["id"] = str(row.pop("uuid"))
+        row["aliases"] = []
+    return list(rows)
 
 
 class MapWindow(PublicJSONView):
@@ -105,7 +135,8 @@ class MapWindow(PublicJSONView):
             else:
                 routes = routes.filter(published_version__distance_m__gt=10000)
             places = places.filter(pk__in=routes.order_by().values("destination_id"))
-        if f["overview"] or span > 3:
+        direct = f.get("markers") == "direct"
+        if not direct and (f["overview"] or span > 3):
             key = overview_key(f)
             if key:
                 cached = _overviews.get(key)
@@ -150,6 +181,9 @@ class MapWindow(PublicJSONView):
                 _overviews.set(key, result, timeout=30)
             return success_response(result)
 
+        markers = {}
+        if direct and f["layer"] != "routes" and not f.get("cursor"):
+            markers["markers"] = place_markers(places, west, south, east, north)
         f["limit"] = 20
 
         # Rank by distance from the window center without fetching geometry.
@@ -227,6 +261,7 @@ class MapWindow(PublicJSONView):
         ]
         return success_response(
             {
+                **markers,
                 "items": [s.route_summary(r) for r in rows],
                 "destinations": destinations,
                 "next_cursor": cursor or more,

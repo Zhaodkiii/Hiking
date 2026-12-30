@@ -101,28 +101,37 @@ final class HikingMotionSampler {
 @MainActor
 final class RecordingMotionAccess: ObservableObject {
     enum Status { case unavailable, requestable, denied, allowed }
-    @Published private(set) var status: Status = .unavailable
+    private let readStatus: @MainActor () -> Status
+    var status: Status { readStatus() }
+    var onRefresh: (() -> Void)?
+
+    init(readStatus: @escaping @MainActor () -> Status = RecordingMotionAccess.systemStatus) {
+        self.readStatus = readStatus
+    }
+    func refresh() {
+        if status != .requestable { stop() }
+        objectWillChange.send()
+        onRefresh?()
+    }
+
     #if os(iOS) && !targetEnvironment(macCatalyst)
     private let pedometer = CMPedometer()
     private let altimeter = CMAltimeter()
     private var requesting = false
 
-    init() { refresh() }
-
-    func refresh() {
+    static func systemStatus() -> Status {
         let grant: CMAuthorizationStatus
         if CMPedometer.isStepCountingAvailable() {
             grant = CMPedometer.authorizationStatus()
         } else if CMAltimeter.isRelativeAltitudeAvailable() {
             grant = CMAltimeter.authorizationStatus()
-        } else { return }
+        } else { return .unavailable }
         switch grant {
-        case .authorized: status = .allowed
-        case .notDetermined: status = .requestable
-        case .denied: status = .denied
-        default: status = .unavailable
+        case .authorized: return .allowed
+        case .notDetermined: return .requestable
+        case .denied: return .denied
+        default: return .unavailable
         }
-        if requesting && grant != .notDetermined { stop() }
     }
 
     func request() {
@@ -150,7 +159,7 @@ final class RecordingMotionAccess: ObservableObject {
     }
     #else
     func request() {}
-    func refresh() {}
+    static func systemStatus() -> Status { .unavailable }
     func stop() {}
     #endif
 }
