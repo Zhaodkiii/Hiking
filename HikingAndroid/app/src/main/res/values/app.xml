@@ -1,0 +1,10 @@
+<resources>
+    <string name="hiking_camera">Trail Camera</string>
+
+    <string name="app_name">OnTrail</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F4F5F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

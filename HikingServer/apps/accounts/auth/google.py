@@ -1,4 +1,4 @@
-"""Verify an iOS Google ID token without any Google network calls."""
+"""Verify a mobile Google ID token without any Google network calls."""
 
 import base64
 import hashlib
@@ -29,6 +29,7 @@ from common.response import success_response
 
 
 class GoogleToken(serializers.Serializer):
+    platform = serializers.ChoiceField(choices=("ios", "android"), default="ios")
     bundle_id = serializers.CharField(max_length=128)
     device_id = serializers.CharField(max_length=128)
     code_verifier = serializers.RegexField(r"^[A-Za-z0-9+/]{43}=$")
@@ -44,16 +45,16 @@ class GoogleThrottle(AnonRateThrottle):
 
 
 def check_client(data):
-    if (
-        not settings.GOOGLE_IOS_CLIENT_ID
-        or data["bundle_id"] != settings.GOOGLE_IOS_BUNDLE_ID
-    ):
+    android = data.get("platform") == "android"
+    audience = settings.GOOGLE_ANDROID_WEB_CLIENT_ID if android else settings.GOOGLE_IOS_CLIENT_ID
+    presenters = settings.GOOGLE_ANDROID_CLIENT_IDS if android else {audience}
+    if not audience or not presenters or data["bundle_id"] != settings.GOOGLE_IOS_BUNDLE_ID:
         raise APIError("google_not_configured", code=40392, status_code=403)
+    return audience, presenters
 
 
 def verify_google_token(data):
-    check_client(data)
-    client = settings.GOOGLE_IOS_CLIENT_ID
+    client, presenters = check_client(data)
     token = data["id_token"]
     keys = active_keys()
     try:
@@ -75,7 +76,7 @@ def verify_google_token(data):
         )
         if (
             claims["iss"] not in ("https://accounts.google.com", "accounts.google.com")
-            or claims.get("azp", client) != client
+            or claims.get("azp", client) not in presenters
             or not isinstance(claims["nonce"], str)
             or not claims["nonce"].isascii()
             or int(claims["iat"]) < time.time() - 300

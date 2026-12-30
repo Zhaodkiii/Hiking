@@ -87,6 +87,19 @@ class MobileContract(TestCase):
             source_id=uuid4(),
         )
 
+    @override_settings(FCM_PROJECT_ID="trail-test")
+    def test_android_registration_is_separate_from_apns(self):
+        token = "Test_FCM:token-caseSensitive-000"
+        self.payload.update(transport="fcm", token_hex=token.encode().hex())
+        with override_settings(FCM_PROJECT_ID=""):
+            self.bind(status=503)
+        self.bind()
+        ep = endpoints(self.user.pk).get()
+        self.assertEqual(decrypt_token(ep), "fcm:" + token)
+        self.assertNotIn(token, ep.token_cipher)
+        self.payload.update(transport="unknown", registration_rev="2")
+        self.bind(status=422)
+
     def test_registration_refresh_replay_and_stale_410(self):
         self.call(
             "endpoints/current/permission/",

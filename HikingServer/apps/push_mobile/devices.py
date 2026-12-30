@@ -121,7 +121,7 @@ def bind(request, data):
     fields(
         data,
         "installation_id token_hex environment topic registration_rev permission capabilities client_build",
-        "explicit_enable",
+        "explicit_enable transport",
     )
     limit("bind", request.install.pk, 10)
     installation(request, data["installation_id"])
@@ -137,7 +137,21 @@ def bind(request, data):
         isinstance(data["client_build"], str) and 0 < len(data["client_build"]) <= 64
     )
     require(type(data.get("explicit_enable", False)) is bool)
-    raw = raw.lower()
+    transport = data.get("transport", "apns")
+    require(transport in ("apns", "fcm"))
+    if transport == "fcm":
+        from push_core.fcm import configured
+
+        if not configured():
+            raise Problem("CHANNEL_UNAVAILABLE", 503, "安卓推送未配置")
+        require(40 <= len(raw) <= 8192)
+        decoded = bytes.fromhex(raw)
+        require(re.fullmatch(rb"[a-zA-Z0-9_:=-]+", decoded))
+        # APNs tokens are strictly hex. A provider prefix inside the sealed value
+        # keeps FCM fingerprints and dispatch separate without changing iOS endpoints.
+        raw = "fcm:" + decoded.decode("ascii")
+    else:
+        raw = raw.lower()
     current = endpoint(request)
     ep = observe(request, data)
     if ep.disabled and not data.get("explicit_enable"):

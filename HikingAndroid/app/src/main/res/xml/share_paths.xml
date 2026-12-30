@@ -1,0 +1,4 @@
+<paths>
+    <files-path name="photos" path="hiking-photos/"/>
+    <cache-path name="exports" path="exports/"/>
+</paths>

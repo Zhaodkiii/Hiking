@@ -396,6 +396,7 @@ OSM_SEARCH_URL = os.getenv("OSM_SEARCH_URL", "https://nominatim.openstreetmap.or
 
 # HK-30. Environment is selected by the process, never by a client request.
 PUSH_ENDPOINT_KEY = os.getenv("PUSH_ENDPOINT_KEY", "")
+FCM_PROJECT_ID = (os.getenv("FCM_PROJECT_ID") or "").strip()
 PUSH_ENVIRONMENT = "sandbox" if APNS_USE_SANDBOX else "production"
 PUSH_EXTERNAL_ENABLED = os.getenv("PUSH_EXTERNAL_ENABLED", "false").lower() in ("true", "1")
 
@@ -414,6 +415,11 @@ GOOGLE_IOS_CLIENT_ID = os.getenv(
     "GOOGLE_IOS_CLIENT_ID",
     "646970880015-hgj2mm24o9eno03tnhmh578fci46r9lp.apps.googleusercontent.com",
 ).strip()
+# Android Credential Manager targets the web audience. Only configured Android builds may present it.
+GOOGLE_ANDROID_WEB_CLIENT_ID = os.getenv("GOOGLE_ANDROID_WEB_CLIENT_ID", "").strip()
+GOOGLE_ANDROID_CLIENT_IDS = frozenset(
+    value.strip() for value in os.getenv("GOOGLE_ANDROID_CLIENT_IDS", "").split(",") if value.strip()
+)
 GOOGLE_IOS_BUNDLE_ID = "cn.zhaodk.DreamHua"
 
 # Managed outside the web process. Never fetch keys on a login request.

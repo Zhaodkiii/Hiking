@@ -4,6 +4,7 @@
 
 | 工作 | 入口 |
 | --- | --- |
+| Android 开发 | [原生工程、构建与验证](HikingAndroid/README.md) |
 | iOS 开发 | [客户端结构与依赖](HikingApp/项目目录结构.md) |
 | 服务与日志 | [接口与联调](HikingServer/apps/map_chat/README.md) · [日志管理](HikingServer/LOGGING.md) |
 | 产品与设计 | [产品需求](docs/product/Hiking产品需求规格说明书.html) · [原型](design/prototypes) · [图标探索](design/brand/explorations) |

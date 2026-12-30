@@ -91,6 +91,19 @@ class TrailLoginTests(APITestCase):
         self.assertNotEqual(response.status_code, 200)
         self.assertFalse(SocialIdentity.objects.filter(provider_uid=email).exists())
 
+    def test_android_audience_is_separate_and_bound_to_presenter(self):
+        self.configure_keys()
+        nonce = self.challenge()
+        valid = self.token(nonce, aud="android-web", azp="android-signed")
+        with self.settings(GOOGLE_ANDROID_WEB_CLIENT_ID="", GOOGLE_ANDROID_CLIENT_IDS=set()):
+            self.assertEqual(self.post("auth/google/login", platform="android", id_token=valid).status_code, 403)
+        with self.settings(GOOGLE_ANDROID_WEB_CLIENT_ID="android-web", GOOGLE_ANDROID_CLIENT_IDS={"android-signed"}):
+            self.assertEqual(self.post("auth/google/login", id_token=valid).status_code, 401)
+            for token in (self.token(nonce), self.token(nonce, aud="android-web", azp="unlisted")):
+                self.assertEqual(self.post("auth/google/login", platform="android", id_token=token).status_code, 401)
+            self.assertEqual(self.post("auth/google/login", platform="android", id_token=valid).status_code, 200)
+            self.assertEqual(self.post("auth/google/login", platform="android", id_token=valid).status_code, 401)
+
     def configure_keys(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

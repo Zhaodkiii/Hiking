@@ -225,7 +225,13 @@ def process(pk):
         return False
     attempt, request = prepared
     start = monotonic()
-    result = APNsProvider.send(**request)
+    if request["device_token"].startswith("fcm:"):
+        from .fcm import FCMProvider
+
+        request["device_token"] = request["device_token"][4:]
+        result = FCMProvider.send(**request)
+    else:
+        result = APNsProvider.send(**request)
     _record(attempt, lease, result, int((monotonic() - start) * 1000))
     return True
 

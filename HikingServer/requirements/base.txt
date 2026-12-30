@@ -31,3 +31,6 @@ channels-redis>=4.2,<5
 uvicorn[standard]>=0.34,<1
 jsonschema[format-nongpl]>=4.23,<5
 regex>=2024.11
+
+# Android push authentication via Application Default Credentials
+google-auth[requests]>=2.38,<3

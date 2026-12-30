@@ -38,3 +38,5 @@ APNS_USE_SANDBOX = True
 HIKING_CACHE_PROJECTIONS = frozenset({"regions", "destinations", "routes", "detail", "search", "files"})
 
 IM_SENDER_PREVIEW = True
+
+FCM_PROJECT_ID = ""
