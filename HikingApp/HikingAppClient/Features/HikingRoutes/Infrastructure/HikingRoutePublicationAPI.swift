@@ -29,6 +29,20 @@ private struct RouteFileGrants: Decodable {
 }
 
 extension DestinationAPI {
+    func allOwnedRoutes() async throws -> [HikingOwnedRoute] {
+        var results: [HikingOwnedRoute] = []
+        var cursor: String?
+        var seen = Set<String>()
+        repeat {
+            let page = try await ownedRoutes(cursor: cursor)
+            try Task.checkCancellation()
+            results += page.items
+            cursor = page.nextCursor
+            if let cursor, !seen.insert(cursor).inserted { throw HikingGPXDocument.SourceError.invalid }
+        } while cursor != nil
+        return results
+    }
+
     func ownedRoutes(cursor: String? = nil, activity: String? = nil, route: String? = nil) async throws -> HikingPage<HikingOwnedRoute> {
         try await send("me/routes/", method: "GET", query: ["cursor": cursor, "activity_id":activity, "route_id":route],
                        body: nil as PublicationEmpty?, authenticated: true)

@@ -23,6 +23,7 @@ class HikingActivity(models.Model):
     status = models.CharField(max_length=16, default="draft")
     sync_revision = models.PositiveIntegerField(default=0)
     live_session = models.UUIDField(null=True, blank=True, db_index=True)
+    live_team_session = models.UUIDField(null=True, blank=True, db_index=True)
     live_summary = models.JSONField(default=dict, blank=True)
     live_at = models.DateTimeField(null=True, blank=True, db_index=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
@@ -128,3 +129,20 @@ class HikingIdempotencyReceipt(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner", "operation", "key_digest"], name="hiking_unique_idempotency_key"),
         ]
+
+
+class CrewReplay(models.Model):
+    """Opt-in, short lived playback copy. One immutable grant per recording."""
+    activity = models.OneToOneField(HikingActivity, on_delete=models.CASCADE, related_name="crew_replay")
+    member = models.ForeignKey("map_chat.TeamMember", on_delete=models.CASCADE)
+    epoch = models.BigIntegerField()
+    itinerary = models.BigIntegerField()
+    grant = models.UUIDField()
+    nickname = models.CharField(max_length=120)
+    look = models.JSONField(default=dict)
+    samples = models.BinaryField(default=bytes)
+    markers = models.JSONField(default=list)
+    version = models.PositiveIntegerField(default=0)
+    finished = models.BooleanField(default=False)
+    revoked = models.BooleanField(default=False)
+    expires = models.DateTimeField(db_index=True)

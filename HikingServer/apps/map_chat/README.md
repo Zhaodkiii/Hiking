@@ -159,12 +159,19 @@ python manage.py test --settings=hiking_server.test_settings
 - 队长开启队内位置共享后，向 `plan-live/{plan_id}/` 发送 `{"action":"map_visibility","map_visible":true}` 可允许他人从成员卡片申请入队。默认关闭，独立于日历招募。队长主动停止共享、撤销授权、转让或结束队伍将取消公开。队长最后一次有效上报超过 30 分钟也会停止对外展示。授权缓存只记录队长共享会话标识，不缓存位置。优先展示本人当前正在共享的队伍，否则展示同地点已到出发日的有效队伍，同等情况下优先展示共同队伍。
 - 向 `plan-live/join/` 发送 plan_id、via_map=true 和 action。预览、申请、查看和撤回分别用 preview、apply、status、withdraw。申请须队长批准，未公开时不能凭 ID 加入。撤销授权时清理地图申请，失效时禁止审批。
 
+### 队内徒步详情
+
+- 队友位置通过队伍订阅获取，不受附近公开人员的 5 公里搜索范围、查看者的定位状态或是否回传位置限制。定位暂时中断时保留真实采样时间，不得用当前时间重报旧坐标。
+- 先执行 hiking_records 的 0013 迁移。向 `POST /api/v1/hiking/activities/{activity_id}/live/` 申请上传地址和确认上传时，现场公开传 `session`，队内授权传 `team_session`，两者可同时传入。签收凭证绑定两项授权，轨迹与标记只上传一份。进入队伍并开始记录时，iOS 默认随队内位置开启详情，允许单独关闭。同一次记录、同一队伍内保留关闭选择。服务端仍要求明确提交 team_session，队内详情不会发布为公开线路。
+- 使用相应会话访问 `GET /api/v1/hiking/live/{session_id}/` 和其下的 `photos/{file_id}/`。每次重新验证可见性、队伍成员、有效定位与屏蔽状态。详情不可用返回 `available=false`，照片不可用返回 404。已签发的临时读取 URL 有效期为 60 秒。
+- 关闭详情发送 `DELETE /api/v1/hiking/activities/{activity_id}/live/?scope=team` 或 `scope=avatar`。省略范围或使用 `all` 关闭两项。停止位置共享则相应的会话失效。
+
 ### 队伍和地点位置订阅
 
 - 先发布服务端，再发布 iOS。以队伍或地点的 room_id 获取一次性票据，在独立 WebSocket 的 auth 帧中设置 positions_only 为 true，用相同 room_id 发送 ping。队伍位置订阅跟随记录会话，切换聊天不会切换队伍授权。关闭互动、停止共享、退出队伍和停止记录各自执行相应的撤回逻辑。
 - 服务端逐个接收者校验会话、访问权限、共享窗口和屏蔽关系。team.positions 携带 positions，对应队内 GPS。avatar.positions 携带 avatars，只含地点网格的模糊中心。普通聊天连接继续使用旧版变更通知。
 - 首次、重连或权限变化后 reset 为 true，清除旧列表。后续按 session_id 覆盖变化项，removed 列出移除的会话。more 为 true 表示尚有分帧，等最后一帧到达再刷新地图。每帧上限 64 KiB，连接中断后重新获取快照。订阅异常时由 HTTP 补偿。
-- 有效点首次立即上报，此后至少间隔 60 秒。队内点 120 秒过期，地点点 90 秒过期，不续传旧坐标。超过 32 个活跃位置时合并 5 秒内的更新。队伍默认 20 人，允许 2–1000 人。
+- 有效点首次立即上报，此后至少间隔 60 秒。队内点 75 秒后提示更新延迟，最多保留 300 秒，停止共享或退出立即撤销，地点点 90 秒过期，不续传旧坐标。超过 32 个活跃位置时合并 5 秒内的更新。队伍默认 20 人，允许 2–1000 人。
 - 执行 `.venv/bin/python scripts/verify_map_chat.py` 核对契约和常规测试。设置 `HK_POSITION_FANOUT=1` 同时运行千连接测试。测试在 SQLite 和进程内通道执行，分别验证千点分帧、单点增量和千连接分发。生产容量需使用实际 Redis、数据库及网关另测。
 
 ### HK-27 本地模拟器联调
@@ -178,3 +185,10 @@ python manage.py test --settings=hiking_server.test_settings
 脚本固定监听 127.0.0.1，每次在系统临时目录下新建 `hiking-hk27-随机值/`。控制台仅打印文件路径。测试包从该目录的 `info` 读取 JSON，使用 `base_url`、`account`、`plan`、`room`、`place`、`destination`、`route` 分别作为 API 地址、当前账号、队伍计划、队内聊天房间、地点聊天房间、地点和线路版本 ID。使用同目录 `token` 的内容作为山行的 Bearer 凭据，`peer-token` 对应小溪（`peer_account`），五小时有效，每次重启重新读取。不要将 token 写入项目、截图或日志。
 
 iPhone 18 Pro 模拟定位设为 27.450, 114.140。默认测试账号山行是云海小队的队员，小溪为队长，阿远为另一名队员。默认不公开，两个账号可直接在今天登记单人同行。添加 `--recruiting` 时队伍在武功山当天日历公开招募，此时请改用明天测试单人同行。两名模拟队友每 10 秒更新位置。在地图上点选林间可查看「金顶日出队」。林间的账号与队伍标识对应 `info.nearby_account` 和 `info.nearby_plan`，可用 `nearby-token` 审批。传入 `--leader` 则山行为队长，便于验收发线和审批。模拟地点武功山及环线坐标仅用于测试，不能用于实际导航。脚本强制使用全新临时 SQLite、内存缓存和测试数据，关闭发图、头像读取与真实网络外连。支持现场和队内文字、定位与跟线。按 Ctrl+C 关闭并自动清除临时数据库、凭据和会话。执行 `.venv/bin/python scripts/verify_map_chat.py` 核对 OpenAPI 副本与接口覆盖情况。
+
+## 队伍线路推荐
+
+- 部署时先执行 `python manage.py migrate map_chat`，再执行 `python manage.py repair_route_validity`。后者只处理缺少标志的历史版本，核验原始轨迹后原地补齐 JSON 标志。存储暂时不可读的版本保留待重试，已判无效的版本不会自动放行。
+- 未设置推荐时沿用活动原定线路。队长通过 `POST plan-live/{plan_id}/` 提交 `publish` 和当前 `route_revision`，在 `route_version_id` 和 `private_route` 中二选一。前者必须是当前公开版本，可跨地点。后者仅保存轨迹、线路名、爬升、标记名与坐标及主动选中的图片。两者都不会修改活动目的地或原定线路。换线时清空采用记录，`clear` 后不再显示推荐。已保存到本机的导航轨迹不远程删除。
+- `GET plan-live/library/{version_id}/` 仅允许原作者读取本人转私密的线路，不允许读取运营下架的线路。私人推荐生成独立随机版本号。仅有效成员可读取 `GET plan-live/{plan_id}/route/{version_id}/`，撤销、换线、退队和队伍结束后不可再获取。人员发现及入队预览不返回私人线路名称。
+- 单条队内线路最多 30000 个轨迹点、1024 段、500 个标记。可附带最多 3 张 JPEG，服务端只保留重编码的像素。推荐请求上限 2 MiB。

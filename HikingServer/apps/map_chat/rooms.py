@@ -134,19 +134,25 @@ def detail(room, user):
             ).exclude(user_id__in=blocked_ids(user))
         )
         portraits = avatar_page((member.user for member in roster), viewer=user)
+        from . import team_routes
+        choice = team_routes.recommendation(plan) if not ended else None
+        private_id = choice.private_id if choice else None
+        public = team_routes.resolve(pk=team_routes.public_id(plan, choice)) if not ended else None
         data["team"] = dict(
             plan_id=str(plan.uuid),
             team_kind="plan",
-            route_version_id=str(plan.route_version.uuid) if not ended and plan.route_version_id else None,
+            route_version_id=str(private_id) if private_id else str(public.uuid) if public else None,
             membership_epoch=room.member.membership_epoch,
             itinerary_revision=plan.itinerary_revision,
             member_revision=room.member_revision,
             members=[public_author(author_for(room, member.user), portraits) for member in roster],
         )
+        if private_id:
+            data["team"]["team_only"] = True
         if not reason:
             if settings.IM_TEAM_LIVE:
                 caps.append("team_live")
-            if settings.IM_PIN_KEY and plan.route_version_id:
+            if settings.IM_PIN_KEY and public:
                 caps.append("team_pin")
     else:
         from .relationships import peer_state

@@ -21,33 +21,13 @@ from hiking_plans.services import (
     request_membership,
     reschedule_if_underfilled,
 )
-from hiking_routes.models import RouteVersion
-from hiking_routes.services import published_routes
 from push_core.sources import trail as notify_trail
 
-from . import discovery
+from . import discovery, team_routes
 from .core import avatar_page, fail, get_room, name, public_author
 from .models import Author, Room, TeamMember
 
 DAY = timedelta(days=1)
-
-
-def available_routes():
-    return RouteVersion.objects.filter(
-        geometry__valid_route=True,
-        pk__in=published_routes().order_by().values("published_version_id"),
-        coverage__in=("complete", "partial"),
-        distance_m__gt=0,
-        demo=False,
-    ).only("uuid", "title", "route_id", "primary_destination_id")
-
-
-def publishable_route(version_id):
-    if version_id and settings.IM_TRAIL_ROUTES:
-        route = available_routes().filter(uuid=version_id).first()
-        if route:
-            return route
-    fail("ROUTE_UNAVAILABLE", 409)
 
 
 def accepted(plan):
@@ -153,7 +133,11 @@ def snapshot(plan, user, *, leaving=False):
     )
     if ended:
         return data
-    route = available_routes().filter(pk=plan.route_version_id).first() if plan.route_version_id else None
+    choice = team_routes.recommendation(plan)
+    route = team_routes.resolve(pk=team_routes.public_id(plan, choice))
+    if choice and choice.private_id:
+        data.update(adopted_by_me=str(mine.public_uuid) in plan.adopted, team_only=True,
+                    route_version_id=str(choice.private_id), route_title=choice.title)
     if route:
         data.update(
             adopted_by_me=str(mine.public_uuid) in plan.adopted,
@@ -171,7 +155,7 @@ def snapshot(plan, user, *, leaving=False):
         data["members"].append(person)
         if plan.transfer_to_id == a.user_id:
             data["transfer_to"] = person["id"]
-        if route and person["id"] in plan.adopted:
+        if "route_version_id" in data and person["id"] in plan.adopted:
             data["adopted_count"] += 1
     if leader:
         if plan.code and plan.code_expires_at and plan.code_expires_at > stamp:
@@ -214,10 +198,8 @@ def apply(user, body, replay=False):
     rows = members(room)
     status = "available"
     result = dict(title=plan.title, leader_name=name(plan.organizer), count=rows.count())
-    if plan.route_version_id:
-        result["route_title"] = (
-            available_routes().filter(pk=plan.route_version_id).values_list("title", flat=True).first()
-        )
+    if route := team_routes.public_version(plan):
+        result["route_title"] = route.title
     if rows.filter(user=user).exists():
         status = "member"
         result["plan_id"] = str(plan.uuid)
@@ -247,6 +229,7 @@ def apply(user, body, replay=False):
 
 
 def finish(plan):
+    team_routes.TeamRecommendation.objects.filter(plan=plan).delete()
     notify_trail(plan,"ended",[plan.organizer_id,*accepted(plan).values_list("user_id",flat=True)])
     discovery.clear(plan)
     invalidate(plan)
@@ -348,32 +331,7 @@ def mutate(plan, user, body):
         plan.save(update_fields=["map_consent"])
         return
     elif action in ("publish", "adopt", "clear"):
-        if not settings.IM_TRAIL_ROUTES and action != "clear":
-            fail("ROUTE_UNAVAILABLE", 409)
-        if body.get("route_revision") != plan.route_revision:
-            fail("ROUTE_CHANGED", 409)
-        if action == "adopt":
-            if not available_routes().filter(pk=plan.route_version_id).exists():
-                fail("ROUTE_UNAVAILABLE", 409)
-            key = str(rows.get(user=user).public_uuid)
-            if key not in plan.adopted:
-                plan.adopted.append(key)
-        else:
-            route = None
-            if action == "publish":
-                route = publishable_route(body.get("route_version_id"))
-            if route and plan.destination_id and route.primary_destination_id != plan.destination_id:
-                fail("ROUTE_UNAVAILABLE", 409)
-            if route != plan.route_version:
-                plan.route_revision += 1
-                plan.adopted = []
-                changes["route_version_id"] = {
-                    "from": str(plan.route_version.uuid) if plan.route_version_id else None,
-                    "to": str(route.uuid) if route else None,
-                }
-                plan.route_version = route
-                plan.route_title_snapshot = route.title if route else ""
-                notify_trail(plan,"route_changed",rows.exclude(user=user).values_list("user_id",flat=True))
+        team_routes.change_route(plan, user, rows, body)
     elif action in ("refresh_code", "revoke_code"):
         invalidate(plan)
         if action == "refresh_code":
@@ -456,6 +414,8 @@ def handle(op, request, body, **kwargs):
         )
     ):
         fail("TEAM_DISABLED", 403)
+    if op == "trailOwnedRoute":
+        return team_routes.owned_track(user, kwargs["version_id"])
     if op == "trailList":
         return listing(user)
     if op == "trailJoin":
@@ -471,6 +431,18 @@ def handle(op, request, body, **kwargs):
     plan = plans.filter(uuid=kwargs["plan_id"], max_people__gte=2, ends_eta__isnull=False).first()
     if not plan or not Room.objects.filter(plan=plan).exists():
         fail("TEAM_NOT_FOUND", 404)
+    if op == "trailPrivateRoute":
+        room = Room.objects.get(plan=plan)
+        get_room(user, room.uuid)
+        if not settings.IM_TRAIL_ROUTES or not active_plans().filter(pk=plan.pk).exists():
+            fail("ROUTE_UNAVAILABLE", 404)
+        payload = team_routes.TeamRecommendation.objects.filter(
+            plan=plan, private_id=kwargs["version_id"]).values_list("snapshot", flat=True).first()
+        if not payload:
+            fail("ROUTE_UNAVAILABLE", 404)
+        if not settings.IM_IMAGES:
+            payload.pop("team_photos", None)
+        return payload
     if op == "trailChange" and not replay:
         mutate(plan, user, body)
     return snapshot(plan, user, leaving=body.get("action") == "leave")

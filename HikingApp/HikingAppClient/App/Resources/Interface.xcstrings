@@ -1,6 +1,294 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "同行回放": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group replay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同行回放"
+          }
+        }
+      }
+    },
+    "允许本次同行回放": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow group replay for this hike"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许本次同行回放"
+          }
+        }
+      }
+    },
+    "开启后，参与回放的队员可在 7 天内查看此后的轨迹、标记和装扮。照片另选，可随时撤回。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For 7 days, teammates in the replay can see your route and pins from now on, plus your outfit. Photos are optional. Revoke access anytime."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，参与回放的队员可在 7 天内查看此后的轨迹、标记和装扮。照片另选，可随时撤回。"
+          }
+        }
+      }
+    },
+    "同行回放包含标记照片": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include waypoint photos in replay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同行回放包含标记照片"
+          }
+        }
+      }
+    },
+    "撤回本次同行回放": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove my hike from group replay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回本次同行回放"
+          }
+        }
+      }
+    },
+    "暂时没有可播放的队友轨迹": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No teammate tracks available yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时没有可播放的队友轨迹"
+          }
+        }
+      }
+    },
+    "部分轨迹": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partial track"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分轨迹"
+          }
+        }
+      }
+    },
+    "有新的同行轨迹": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New tracks available"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新的同行轨迹"
+          }
+        }
+      }
+    },
+    "个人回放": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo replay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人回放"
+          }
+        }
+      }
+    },
+    "暂无定位": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No position"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无定位"
+          }
+        }
+      }
+    },
+    "全队": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whole group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全队"
+          }
+        }
+      }
+    },
+    "长按 3 秒结束记录": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold for 3 seconds to finish"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长按 3 秒结束记录"
+          }
+        }
+      }
+    },
+    "同行回放已过期或不可用": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group replay expired or unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同行回放已过期或不可用"
+          }
+        }
+      }
+    },
+    "允许本次同行回放？": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow group replay?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许本次同行回放？"
+          }
+        }
+      }
+    },
+    "开启同行回放": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable group replay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启同行回放"
+          }
+        }
+      }
+    },
+    "撤回后，本次徒步无法再次开启同行回放。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once removed, you cannot re-enable group replay for this hike."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回后，本次徒步无法再次开启同行回放。"
+          }
+        }
+      }
+    },
     "用于在地图上显示当前位置，并记录沿途轨迹。": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -38683,6 +38971,96 @@
         }
       }
     },
+    "行程过半": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halfway there"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行程过半"
+          }
+        }
+      }
+    },
+    "行程过半 · 最高点 {1} m": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halfway · High point {1} m"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行程过半 · 最高点 {1} m"
+          }
+        }
+      }
+    },
+    "健步如飞！{1} km/h": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flying along! {1} km/h"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "健步如飞！{1} km/h"
+          }
+        }
+      }
+    },
+    "慢慢走，看看景 · {1} km/h": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taking it easy · {1} km/h"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "慢慢走，看看景 · {1} km/h"
+          }
+        }
+      }
+    },
+    "这坡有点狠！坡度 {1}%": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What a climb! {1}% grade"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这坡有点狠！坡度 {1}%"
+          }
+        }
+      }
+    },
     "最高点 · {1} m": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -72141,6 +72519,402 @@
           "stringUnit": {
             "state": "translated",
             "value": "在成员卡片中显示队伍"
+          }
+        }
+      }
+    },
+    "网络中断，等待重连": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline, waiting to reconnect"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络中断，等待重连"
+          }
+        }
+      }
+    },
+    "位置更新延迟": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location update delayed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置更新延迟"
+          }
+        }
+      }
+    },
+    "本机已停止共享，队友端旧位置最多保留 5 分钟。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing stopped on this device. Teammates may see your last location for up to 5 minutes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机已停止共享，队友端旧位置最多保留 5 分钟。"
+          }
+        }
+      }
+    },
+    "队内位置仅队友可见。定位中断时，上次位置最多保留 5 分钟。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only teammates can see team locations. If GPS is interrupted, the last fix remains visible for up to 5 minutes. When team visibility is on, people can view your team and request to join from the profiles of members sharing their location publicly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队内位置仅队友可见。定位中断时，上次位置最多保留 5 分钟。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。"
+          }
+        }
+      }
+    },
+    "上次位置 · {1} 分钟前": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last location · {1} min ago"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次位置 · {1} 分钟前"
+          }
+        }
+      }
+    },
+    "无法更新共享设置，请检查登录状态和本地存储": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not update sharing. Check your sign-in and local storage."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新共享设置，请检查登录状态和本地存储"
+          }
+        }
+      }
+    },
+    "向队友共享徒步详情": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share hike details with teammates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向队友共享徒步详情"
+          }
+        }
+      }
+    },
+    "本队成员可查看从起点开始的精确轨迹、参考线路、运动数据、标记和照片。关闭队内位置共享或退出队伍后停止。此操作不会公开发布线路。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Members of this team can see your precise track from the start, reference route, stats, markers and photos. Sharing stops when you turn off team location sharing or leave the team. This will not publish your route."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本队成员可查看从起点开始的精确轨迹、参考线路、运动数据、标记和照片。关闭队内位置共享或退出队伍后停止。此操作不会公开发布线路。"
+          }
+        }
+      }
+    },
+    "线路已更新或不再可用，请刷新后重新选择。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The route has changed or is unavailable. Refresh and select another route."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "线路已更新或不再可用，请刷新后重新选择。"
+          }
+        }
+      }
+    },
+    "线路缺少有效轨迹，请选择其他线路。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This route has no usable track. Choose another route."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "线路缺少有效轨迹，请选择其他线路。"
+          }
+        }
+      }
+    },
+    "队伍线路推荐暂未开放。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Team route recommendations are currently unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队伍线路推荐暂未开放。"
+          }
+        }
+      }
+    },
+    "队内线路最多支持 30000 个轨迹点和 500 个标记。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Team routes support up to 30,000 track points and 500 markers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队内线路最多支持 30000 个轨迹点和 500 个标记。"
+          }
+        }
+      }
+    },
+    "仅推荐给本队": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommend to this team only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅推荐给本队"
+          }
+        }
+      }
+    },
+    "仅本队可查看轨迹、标记和选中的照片，不公开发布。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this team can view the track, markers and selected photos. They will stay private."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅本队可查看轨迹、标记和选中的照片，不公开发布。"
+          }
+        }
+      }
+    },
+    "当前正在跟随": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Currently following"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前正在跟随"
+          }
+        }
+      }
+    },
+    "预览并推荐给本队": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview and recommend to team"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览并推荐给本队"
+          }
+        }
+      }
+    },
+    "仅本队": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Team only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅本队"
+          }
+        }
+      }
+    },
+    "附带照片（可选，最多 3 张）": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add photos (optional, up to 3)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附带照片（可选，最多 3 张）"
+          }
+        }
+      }
+    },
+    "查看照片": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看照片"
+          }
+        }
+      }
+    },
+    "照片暂不可用，请移除照片后重试。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos are unavailable. Remove the photos and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片暂不可用，请移除照片后重试。"
+          }
+        }
+      }
+    },
+    "线路文件过大，请减少轨迹点或照片。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The route is too large. Reduce the number of track points or photos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "线路文件过大，请减少轨迹点或照片。"
+          }
+        }
+      }
+    },
+    "部分线路暂未加载，请重试。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some routes could not be loaded. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分线路暂未加载，请重试。"
           }
         }
       }

@@ -312,6 +312,7 @@ nonisolated struct ChatPeer: Codable, Hashable, Sendable, Identifiable {
 nonisolated struct ChatPlanInfo: Codable, Hashable, Sendable {
     var planId: String
     var routeVersionId: String? = nil
+    var teamOnly: Bool? = nil
     var membershipEpoch: Int
     var memberRevision: Int? = nil
     var itineraryRevision: Int? = nil

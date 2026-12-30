@@ -181,6 +181,28 @@ nonisolated final class LiveHikeTests: XCTestCase {
     }
     #endif
 
+    @MainActor func testTeamOnlyDraftDoesNotPublishOrSendAvatarSession() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HikingTrackStore(directory: directory)
+        store.setCloudVisibility(owner: 34)
+        var hike = HikingTrackHeader(activity: "徒步")
+        try store.save(hike, fixes: [(0, CLLocation(latitude: 31.2, longitude: 117.4))])
+        try store.authorizeLiveActivity(hike.id, owner: 34, publish: false)
+        XCTAssertTrue(try store.publicationSyncIDs(owner: 34).isEmpty)
+        XCTAssertTrue(try store.photoTransfers(owner: 34, consentOnly: true, teamDraft: hike.id).isEmpty)
+        let marker = directory.appending(path: "marker")
+        try Data("[]".utf8).write(to: marker)
+        let session = UUID()
+        let update = try LiveUpdate(session: nil, teamSession: session, markers: .init(marker), track: nil)
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(update)) as? [String: Any])
+        XCTAssertEqual(wire["team_session"] as? String, session.uuidString)
+        XCTAssertNil(wire["session"])
+        hike.endedAt = Date()
+        try store.save(hike)
+        XCTAssertTrue(try store.publicationSyncIDs(owner: 34).isEmpty)
+    }
+
     @MainActor func testOpenDraftConsentAndFinalTrackReuse() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -43,7 +43,11 @@ struct HikingOSSBackend: HikingOSSFileAPI {
             request.setValue(idempotencyKey.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
         }
         if let body {
-            request.httpBody = try JSONEncoder().encode(body)
+            if let batch = body as? CrewUpload {
+                request.httpBody = try await Task.detached(priority: .utility) { try JSONEncoder().encode(batch) }.value
+            } else {
+                request.httpBody = try JSONEncoder().encode(body)
+            }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let generation = await tokens.sessionGeneration()
@@ -58,14 +62,19 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         }
         guard await tokens.sessionGeneration() == generation else { throw HikingOSSFileError.accountChanged }
         try HikingOSSFiles.checkRetryAfter(response)
-        let failure = try? JSONDecoder().decode(BackendError.self, from: data)
         guard (200..<300).contains(response.statusCode) else {
+            let failure = try? JSONDecoder().decode(BackendError.self, from: data)
             if activitySync {
                 let fields = try? JSONDecoder().decode(SyncErrorFields.self, from: data)
                 throw HikingActivitySyncAPIError(status: response.statusCode, businessCode: failure?.msg,
                                                  currentRevision: fields?.data?.currentRevision)
             }
             throw HikingOSSFileError.apiStatus(response.statusCode)
+        }
+        if Value.self == CrewPage.self {
+            let page = try await CrewPage.decode(data)
+            guard let value = page as? Value else { throw HikingOSSFileError.badResponse }
+            return value
         }
         let payload = try JSONDecoder().decode(BackendWrappedResponse<Value>.self, from: data)
         guard payload.code == 0 else { throw HikingOSSFileError.badResponse }
@@ -184,7 +193,16 @@ extension HikingOSSBackend {
         try await send(activityPath(activity) + "live/", method: "POST", body: body)
     }
 
-    func endLive(_ activity: UUID) async throws {
-        let _: Empty = try await send(activityPath(activity) + "live/", method: "DELETE", body: Optional<Empty>.none)
+    func endLive(_ activity: UUID, scope: String = "all") async throws {
+        let _: Empty = try await send(activityPath(activity) + "live/", method: "DELETE", body: Optional<Empty>.none,
+                                      query: [URLQueryItem(name: "scope", value: scope)])
+    }
+}
+
+extension HikingOSSBackend {
+    func crew<T: Decodable>(_ id: UUID, method: String = "GET", body: CrewUpload? = nil,
+                            known: String = "", suffix: String = "") async throws -> T {
+        try await send(activityPath(id) + "crew/" + suffix, method: method, body: body,
+                       query: known.isEmpty ? [] : [URLQueryItem(name: "known", value: known)])
     }
 }

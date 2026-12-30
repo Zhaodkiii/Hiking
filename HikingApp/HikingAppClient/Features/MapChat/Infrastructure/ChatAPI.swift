@@ -227,3 +227,14 @@ final class ChatDiagnostics {
         }
     }
 }
+
+extension ChatAPI {
+    func teamRoute(_ id: String, planID: String) async throws -> HikingPublishedRoute {
+        guard UUID(uuidString: planID) != nil, UUID(uuidString: id) != nil else { throw ChatFailure.stale }
+        let route: HikingPublishedRoute = try await get("plan-live/\(planID)/route/\(id)/")
+        guard route.teamOnly == true, route.id == route.versionId else { throw ChatFailure.stale }
+        try await TrailTeamSession.validateRoute(route, versionID: id)
+        try Task.checkCancellation()
+        return route
+    }
+}

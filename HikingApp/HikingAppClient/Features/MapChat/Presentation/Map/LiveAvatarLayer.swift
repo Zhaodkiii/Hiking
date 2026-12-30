@@ -20,6 +20,10 @@ struct LivePerson: Identifiable {
     var look: TrailLook? = nil
     var team: PersonTeam? = nil
     var teamOnly = false
+    var teamSessionID: String?
+    var hikeSessions: [UUID] {
+        [teamSessionID, id].compactMap { $0.flatMap(UUID.init(uuidString:)) }
+    }
 
     var outfit: TrailLook {
         if let look = look ?? author.avatarLook { return look }
@@ -188,7 +192,7 @@ final class LiveAvatarLayer: ObservableObject {
         if !selection.isEmpty {
             let refreshed = selection.compactMap { people[$0.id] }
             if refreshed.count != selection.count ||
-                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.look != $0.1.look || $0.0.team != $0.1.team || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
+                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.look != $0.1.look || $0.0.team != $0.1.team || $0.0.teamSessionID != $0.1.teamSessionID || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
                 let selected = selection.map(\.id)
                 Task { @MainActor [weak self] in
                     guard let self, self.selection.map(\.id) == selected else { return }
@@ -260,49 +264,6 @@ final class LiveAvatarLayer: ObservableObject {
 
     func show(_ snapshot: [LivePerson]) { selection = snapshot }
     func dismiss() { selection = [] }
-}
-
-// 由父级使用 .sheet(isPresented:) 呈现，关闭时调用 layer.dismiss()。
-struct LivePeopleSheet: View {
-    @ObservedObject var layer: LiveAvatarLayer
-    let reply: (LivePerson) -> Void
-    let openProfile: (LivePerson) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List(layer.selection) { person in
-                HStack {
-                    if let image = person.hiker { Image(uiImage: image).resizable().frame(width: 48, height: 48) }
-                    if person.isMine {
-                        Label(L10n.ui("我 · 正在共享精确位置"), systemImage: "location.fill").foregroundStyle(.green)
-                    } else {
-                        Button { openProfile(person) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(person.name).font(.headline)
-                                Text(person.area).font(.subheadline)
-                                Text(person.sampledAt, style: .relative).font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Button(L10n.ui("群内回复")) { reply(person) }
-                    }
-                }
-                .buttonStyle(.borderless)
-            }
-            .navigationTitle(layer.selection.count == 1 ? L10n.ui("公开位置") : L10n.ui("附近 {1} 人", "\(layer.selection.count)"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("关闭")) { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onChange(of: layer.selection.isEmpty) { _, empty in
-            if empty { dismiss() }
-        }
-    }
 }
 
 extension LivePerson {

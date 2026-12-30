@@ -11,9 +11,10 @@ from django.db import close_old_connections, connections
 from django.db.models import Q
 from django.utils.timezone import now
 
-from hiking_routes.models import FieldSimulation
+from hiking_routes.models import FieldSimulation, TeamSimulation
 from simulator.client import BackgroundMobile, Rejected
 from simulator.scene import Scene, cleanup
+from simulator.team import serve_team
 
 log = logging.getLogger(__name__)
 
@@ -114,6 +115,14 @@ class Command(BaseCommand):
                         if pk not in workers:
                             worker = Thread(target=serve, args=(pk, origin, stop))
                             workers[pk] = worker
+                            worker.start()
+                    teams = TeamSimulation.objects.filter(
+                        Q(enabled=True) | ~Q(sessions=[]) | ~Q(enrolled=[]) | Q(message="等待清理")
+                    )
+                    for pk in teams.values_list("pk", flat=True):
+                        if ("team", pk) not in workers:
+                            worker = Thread(target=serve_team, args=(pk, origin, stop))
+                            workers[("team", pk)] = worker
                             worker.start()
                     stop.wait(3)
             finally:

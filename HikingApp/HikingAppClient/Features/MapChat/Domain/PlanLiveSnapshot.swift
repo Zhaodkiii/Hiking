@@ -41,6 +41,7 @@ nonisolated struct PlanLiveSnapshot: Decodable, Identifiable, Hashable, Sendable
     let maxPeople: Int
     let routeVersionId: String?
     let routeTitle: String?
+    var teamOnly: Bool? = nil
     let adoptedCount: Int
     let adoptedByMe: Bool
     let members: [TrailTeamMember]
@@ -74,6 +75,7 @@ nonisolated struct TrailTeamAction: Encodable, Sendable {
     var mapVisible: Bool?
     var targetId: String?
     var routeVersionId: String?
+    var privateRoute: TeamRouteUpload?
     var routeRevision: Int?
     var expectedMemberRevision: Int?
     var expectedItineraryRevision: Int?
@@ -106,5 +108,36 @@ extension PlanLiveSnapshot {
         let badge = isLeader ? (requests.isEmpty ? L10n.ui("队长") : L10n.ui("{1} 条申请", "\(requests.count)")) : nil
         return [badge, destinationName, day, departure, count].compactMap { $0 }
             .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// Only the approved navigation fields leave the device, never the GPX file or its media.
+nonisolated struct TeamRouteUpload: Encodable, Sendable {
+    struct Point: Encodable {
+        let name: String
+        let lon: Double
+        let lat: Double
+    }
+    let title: String
+    let geometry: HikingGeometry
+    let ascentM: Double?
+    let waypoints: [Point]
+    let teamPhotos: [Data]?
+
+    init(_ route: HikingPublishedRoute, photos: [Data] = []) throws {
+        teamPhotos = photos.isEmpty ? nil : photos
+        guard route.teamOnly == true, route.geometryObject == nil, let path = route.geometry,
+              path.hasValidReferenceGeometry else {
+            throw TrackStoreError(message: L10n.ui("线路缺少有效轨迹，请选择其他线路。"))
+        }
+        let lines = path.lines
+        guard lines.count <= 1024, lines.allSatisfy({ $0.count >= 2 }),
+              lines.reduce(0, { $0 + $1.count }) <= 30000, (route.waypoints?.count ?? 0) <= 500 else {
+            throw TrackStoreError(message: L10n.ui("队内线路最多支持 30000 个轨迹点和 500 个标记。"))
+        }
+        title = String(route.title.prefix(120))
+        geometry = path
+        ascentM = route.ascentM
+        waypoints = (route.waypoints ?? []).map { .init(name: String($0.name.prefix(120)), lon: $0.lon, lat: $0.lat) }
     }
 }

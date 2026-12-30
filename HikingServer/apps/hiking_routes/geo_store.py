@@ -266,3 +266,25 @@ class GeoJSONField(models.JSONField):
                     ref = store(self.kind, geometry)
                     value = {**value, "geometry": ref} if self.nested else ref
         return super().get_db_prep_save(value, connection)
+
+
+def repair_route_validity(version):
+    """Verify a legacy geometry once. Never overwrite a newer reference or a known false."""
+    from django.db.models import F, Func, JSONField, Value
+    from .models import RouteVersion
+
+    raw = version.__dict__["geometry"]
+    valid = (not isinstance(raw, PublicTrace) or route_reference(version) is not None) and _valid_route(version.geometry)
+    # JSON_EXTRACT returns an integer on SQLite. JSON() keeps the literal boolean there.
+    from django.db import connection
+    literal = Value(json.dumps(valid))
+    flag = (Func(literal, function="JSON", output_field=JSONField()) if connection.vendor == "sqlite"
+            else Func(literal, Value("$"), function="JSON_EXTRACT", output_field=JSONField()))
+    rows = RouteVersion.objects.filter(pk=version.pk, geometry__valid_route__isnull=True)
+    if isinstance(raw, PublicTrace):
+        rows = rows.filter(geometry__type="MultiLineString")
+    else:
+        rows = rows.filter(geometry__sha256=raw["sha256"])
+    rows.update(geometry=Func(F("geometry"), Value("$.valid_route"), flag, function="JSON_SET",
+                              output_field=JSONField()))
+    return valid

@@ -283,7 +283,7 @@ class Chat18L(Base, TestCase):
         from django.utils.dateparse import parse_datetime
 
         self.assertAlmostEqual((parse_datetime(lease["lease_until"]) - now()).total_seconds(), 900, delta=5)
-        self.assertEqual(lease["sample_ttl_seconds"], 120)
+        self.assertEqual(lease["sample_ttl_seconds"], 300)
 
     def test_resource_projection_and_visibility_shrink(self):
         resource = dict(type="destination", destination_id=str(self.dest.uuid))

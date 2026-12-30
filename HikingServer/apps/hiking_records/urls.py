@@ -1,8 +1,11 @@
+from . import crew
 from django.urls import path
 
 from . import activity_views, live, views
 
 urlpatterns = [
+    path("activities/<uuid:activity_id>/crew/", crew.CrewView.as_view()),
+    path("activities/<uuid:activity_id>/crew/<uuid:peer>/<uuid:photo>/", crew.CrewPhoto.as_view()),
     path("live/<uuid:session_id>/", live.LiveView.as_view()),
     path("live/<uuid:session_id>/photos/<uuid:file_id>/", live.LivePhoto.as_view()),
     path("activities/<uuid:activity_id>/live/", live.LiveWrite.as_view()),

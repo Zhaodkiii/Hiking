@@ -395,19 +395,23 @@ extension HomeLiveMapTests {
 
     @MainActor func testPrecisionUpgradePreservesCameraSegmentsAndRestoresOverview() async throws {
         let routes = [try route("a"), try route("b")]
-        let full = try route("a", coordinates: """
+        var full = try route("a", coordinates: """
         [[[117,31],[117.001,31.002],[117.002,31.002]],
          [[117.003,31.004],[117.004,31.006],[117.005,31.008],[117.009,31.009]]]
         """)
+        let waypoint = HikingOfflineWaypoints.Waypoint(id: UUID(), name: "溪流", lon: 117.003, lat: 31.004,
+            category: "view", description: "沿溪而上", photos: [.init(fileId: UUID(), thumbnailFileId: UUID())])
+        full.waypoints = [waypoint]
         let detail = try await LiveRouteDetail.prepare(full, for: routes[0])
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let layer = LiveAvatarLayer()
         let home = HomeMapBrowse(groups: [], focus: "place", mode: .live, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
+        var opened: PublicRouteStops?
         func model(_ id: String?, _ detail: LiveRouteDetail? = nil) -> HikingLiveMapSurface {
             HikingLiveMapSurface(layer: layer, people: [], destination: nil, routes: routes, places: [],
                                  now: Date(), selectedID: .constant(id), showTracks: true,
-                                 mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: home, detail: detail)
+                                 mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: home, detail: detail, showStops: { opened = $0 })
         }
         let coordinator = model(nil).makeCoordinator()
         func counts() -> [Int] { map.overlays.compactMap { ($0 as? MKPolyline)?.pointCount }.sorted() }
@@ -419,6 +423,13 @@ extension HomeLiveMapTests {
                             latitudinalMeters: 400, longitudinalMeters: 400), animated: false)
         let before = map.visibleMapRect
         coordinator.update(map, model: model("a1", detail))
+        let stop = try XCTUnwrap(map.annotations.compactMap { $0 as? PublicRoutePin }.first)
+        let stopView = try XCTUnwrap(coordinator.mapView(map, viewFor: stop))
+        coordinator.mapView(map, didSelect: stopView)
+        XCTAssertEqual(opened?.route.versionId, "a1")
+        XCTAssertEqual(opened?.points.first?.id, waypoint.id)
+        XCTAssertEqual(stop.point.description, "沿溪而上")
+        XCTAssertEqual(stop.point.photos.first?.fileId, waypoint.photos.first?.fileId)
         // One muted preview plus separate casing and stroke for each GPS segment.
         XCTAssertEqual(counts(), [2, 3, 3, 4, 4])
         XCTAssertEqual(map.visibleMapRect.width, before.width, accuracy: 1)
@@ -426,6 +437,7 @@ extension HomeLiveMapTests {
         let end = try XCTUnwrap(map.annotations.first { $0.title == (L10n.usesChinese ? "终点" : "Finish") })
         XCTAssertEqual(end.coordinate.longitude, try XCTUnwrap(detail.lines.last?.last).longitude, accuracy: 0.000001)
         coordinator.update(map, model: model("b1"))
+        XCTAssertFalse(map.annotations.contains { $0 is PublicRoutePin })
         XCTAssertEqual(counts(), [2, 2, 2])
         coordinator.update(map, model: model(nil))
         XCTAssertEqual(counts(), [2, 2, 2, 2])

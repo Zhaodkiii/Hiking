@@ -1,3 +1,4 @@
+from backoffice.team_simulation import AdminTeamSimulation
 from django.urls import include, path
 from backoffice.admin_access import AdminAccessView
 
@@ -45,6 +46,8 @@ from .hiking_views import (
 
 urlpatterns = [
     path("hiking/workbench/", HikingWorkbench.as_view()),
+    path("hiking/team-simulations/", AdminTeamSimulation.as_view()),
+    path("hiking/team-simulations/<uuid:plan_id>/", AdminTeamSimulation.as_view()),
     path("hiking/outings/calendar/", HikingOutingCalendar.as_view()),
     path("hiking/plans/", HikingPublicPlans.as_view()),
     path("hiking/diagnostics/", HikingDiagnostics.as_view()),

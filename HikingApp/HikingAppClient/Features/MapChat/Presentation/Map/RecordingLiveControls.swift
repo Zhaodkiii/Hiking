@@ -2,28 +2,37 @@ import SwiftUI
 
 struct RecordingLiveShareToggle: View {
     let live: RecordingLiveSession
+    var teamOnly = false
     @EnvironmentObject private var recording: HikingRecordingSession
 
     @State private var confirming = false
     @Environment(\.appFeedback) private var feedback
 
     private func reportShareFailure() {
-        feedback.error(L10n.ui("无法更新公开设置，请检查登录状态和本地存储"), source: "recording.share")
+        feedback.error(L10n.ui("无法更新共享设置，请检查登录状态和本地存储"), source: "recording.share")
     }
 
     var body: some View {
         let broadcast = recording.broadcast
-        Toggle(isOn: Binding(get: { broadcast.isPublic }, set: { value in
-            if value { confirming = true }
+        let enabled = teamOnly ? broadcast.isTeam : broadcast.isPublic
+        let ready = teamOnly ? live.team.mapLocationReady : live.sharing.mine != nil
+        Toggle(isOn: Binding(get: { enabled }, set: { value in
+            if teamOnly {
+                do { try broadcast.setTeamSharing(value, recording: recording) }
+                catch { reportShareFailure() }
+            } else if value { confirming = true }
             else {
                 do { try broadcast.makePrivate(recording) }
                 catch { broadcast.stop(); live.sharing.stop(); reportShareFailure() }
             }
         })) {
-            PlaceLabel(L10n.ui("公开本次徒步"), icon: "globe", hint: L10n.ui("包含完整轨迹、标记和照片"))
+            PlaceLabel(teamOnly ? L10n.ui("向队友共享徒步详情") : L10n.ui("公开本次徒步"),
+                       icon: teamOnly ? "figure.hiking" : "globe",
+                       hint: teamOnly && !live.team.sharing ? L10n.ui("请先开启队内位置共享。") : L10n.ui("包含完整轨迹、标记和照片"))
         }
         .padding(.vertical, 12)
-        .disabled(!recording.canResume || (!broadcast.isPublic && !live.canShareInPlace))
+        .accessibilityIdentifier(teamOnly ? "team.share.details" : "place.share.details")
+        .disabled(!enabled && (!recording.canResume || !(teamOnly ? live.team.sharing : live.canShareInPlace)))
         .alert(L10n.ui("公开本次徒步？"), isPresented: $confirming) {
             Button(L10n.ui("取消"), role: .cancel) {}
             Button(L10n.ui("公开")) {
@@ -35,12 +44,12 @@ struct RecordingLiveShareToggle: View {
         } message: {
             Text(L10n.ui("将同时开启位置共享。") + L10n.ui("共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。"))
         }
-        if broadcast.isPublic {
+        if enabled {
             Divider()
             HStack {
                 PlaceLabel(L10n.ui("同步间隔"), icon: "clock",
-                           hint: broadcast.delayed ? L10n.ui("同步延迟，将自动重试") :
-                               live.sharing.mine == nil ? L10n.ui("位置共享生效后展示轨迹") : nil)
+                           hint: broadcast.delayed || broadcast.context == nil ? L10n.ui("同步延迟，将自动重试") :
+                               !ready ? L10n.ui("位置共享生效后展示轨迹") : nil)
                 Spacer()
                 Picker(L10n.ui("同步间隔"), selection: Bindable(broadcast).interval) {
                     Text(L10n.ui("30 秒")).tag(30)

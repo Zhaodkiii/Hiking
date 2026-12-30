@@ -187,6 +187,20 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private var header: HikingTrackHeader?
     var liveRecordID: String? { header?.id }
     let broadcast = HikingBroadcast()
+    private var currentCrew: CrewReplaySync?
+    func crew(for id: String, api: HikingOSSBackend) -> CrewReplaySync? {
+        guard let store else { return nil }
+        if let currentCrew, currentCrew.localID == id, currentCrew.api.accountID == api.accountID,
+           currentCrew.api.baseURL == api.baseURL { return currentCrew }
+        let result = CrewReplaySync(id: id, api: api, root: store.directory)
+        if id == liveRecordID { currentCrew = result }
+        return result
+    }
+    var recordingCrew: CrewReplaySync? {
+        guard let id = liveRecordID, let context = broadcast.context, !usingTestTrack,
+              (try? context.sourceAccount()) == context.accountID else { return nil }
+        return crew(for: id, api: context.api)
+    }
     #if DEBUG
     @Published private(set) var debugRecord: HikingSavedRecord?
     var debugTargetID: String? { phase == .recording ? (debugRecord?.id ?? header?.id) : nil }
@@ -309,6 +323,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         mapAuthorization = locationManager.authorizationStatus
         liveActivity = HikingLiveActivityCoordinator(enabled: storeDirectory == nil)
         super.init()
+        liveInteraction.team.recorder = self
         self.motionAccess.onRefresh = { [weak self] in self?.recheckRecordingAccess() }
         if storeDirectory == nil { HikingOfflineRouteStore.shared.recording = self }
         referenceRevocation = NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)
@@ -558,6 +573,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         h.endedAt = recoveredCheckpoint ?? Date()
         do {
             try store.save(h, counts: filter.pendingCounts)
+            recordingCrew?.finish()
             liveActivity.finish(h)
             let saved = (try? store.records(matching: h.id).first) ?? HikingSavedRecord(id: h.id, activity: h.activity, startedAt: h.startedAt,
                 endedAt: h.endedAt ?? Date(), seconds: Int(h.seconds), distanceMeters: h.distance,
@@ -584,6 +600,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard canDiscardUntrackedActivity, let header, let store else { return false }
         do {
             try store.delete(header.id, discardUntracked: true)
+            recordingCrew?.revoke()
             liveActivity.finish(header)
             clearSession()
             return true
@@ -593,6 +610,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private func clearSession(finished: Bool = true) {
         cancelPendingWake()
         resumedAfterInterruption = false
+        broadcast.clearTeamPreference(self)
         broadcast.stop()
         #if DEBUG
         debugRecord = nil
@@ -699,7 +717,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     func selectPublishedReference(_ route: HikingPublishedRoute, reversed: Bool = false) -> Bool {
         guard canShowActiveActivity, route.geometryObject == nil, route.demo != true, let geometry = route.geometry,
               geometry.hasValidReferenceGeometry else { return false }
-        let selected = HikingPublishedReference(id: route.id, versionId: route.versionId,
+        // A private team track must never be resolved or broadcast as a public version.
+        let selected = HikingPublishedReference(id: route.id, versionId: route.teamOnly == true ? "team-" + route.versionId : route.versionId,
                                                 versionNo: route.versionNo, title: route.title, geometry: geometry,
                                                 markers: route.waypoints?.compactMap { point in
                                                     point.location.map { HikingReferenceMarker(point.name, at: $0) }
@@ -899,6 +918,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let store else { return false }
         do {
             try store.delete(record.id)
+            if let context = broadcast.context {
+                crew(for: record.id, api: context.api)?.revoke()
+            }
             if referenceRecordID == record.id {
                 referenceRecordID = nil
                 referenceSegments = []
@@ -916,6 +938,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let store else { records = []; return }
         if store.cloudVisibilityOwner != owner {
             cancelPendingWake()
+            currentCrew?.invalidate()
+            currentCrew = nil
             broadcast.stop()
             pending = nil
             if phase == .recording { pause() }

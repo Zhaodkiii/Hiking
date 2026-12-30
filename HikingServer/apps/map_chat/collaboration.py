@@ -197,11 +197,13 @@ def content(kind, data, room):
     if kind == "rally":
         if not settings.IM_PIN_KEY:
             fail("PIN_DISABLED", 403)
+        from .team_routes import public_version
+        route = public_version(room.plan)
         pin = data["pin"]
         if (
             data["itinerary_revision"] != room.plan.itinerary_revision
-            or not room.plan.route_version_id
-            or pin["route_version_id"].lower() != str(room.plan.route_version.uuid)
+            or not route
+            or pin["route_version_id"].lower() != str(route.uuid)
         ):
             fail("ITINERARY_CHANGED", 409)
         meet = parse_datetime(data["meet_at"])

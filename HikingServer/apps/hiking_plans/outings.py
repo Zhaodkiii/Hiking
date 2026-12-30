@@ -138,7 +138,7 @@ def calendar_data(v, place, user, *, admin=False):
     plans = active_teams(place, start, end, owner_id=owner_id).exclude(organizer_id__in=hidden).prefetch_related(
         Prefetch("participants", queryset=accepted, to_attr="enrolled"))
     if detail:
-        from map_chat.trail import available_routes
+        from map_chat.team_routes import available_routes
         plans = plans.annotate(route_visible=Exists(available_routes().filter(pk=OuterRef("route_version_id"))))
         plans = plans.annotate(requested=Exists(Participant.objects.filter(
             Q(application_expires_at=None) | Q(application_expires_at__gt=now),

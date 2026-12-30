@@ -6,6 +6,7 @@ struct PersonActions: View {
     let live: RecordingLiveSession
     let layer: LiveAvatarLayer
     let onDirect: (ChatRoom, OutingPerson?) -> Void
+    var reply: ((LivePerson) -> Void)? = nil
     @Environment(ChatRuntime.self) private var runtime
     @State private var busy = false
     @State private var message: String?
@@ -42,6 +43,8 @@ struct PersonActions: View {
                 }
                 if let team = person.team {
                     membershipAction(team)
+                } else if let reply {
+                    action(L10n.ui("群内回复")) { reply(person) }
                 } else if canInvite {
                     action(L10n.ui("邀请组队")) { confirmInvite = true }
                         .accessibilityIdentifier("live.person.invite")

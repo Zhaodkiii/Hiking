@@ -13,6 +13,7 @@ struct TeamMapChannel: View {
     let composing: Bool
     let showingChat: Bool
     @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.openOutingChat) private var openChat
     @Environment(\.scenePhase) private var phase
     @Environment(\.recordingMapPresented) private var covered
     private var suspended: Bool { covered || phase == .background }
@@ -32,6 +33,7 @@ struct TeamMapChannel: View {
     @State private var showPeople = true
     @State private var refreshFailed = false
     @State private var duration = 0
+    @State private var localSession: String?
     @State private var confirm = false
     @Environment(\.appFeedback) private var feedback
     @State private var retry = UUID()
@@ -51,17 +53,15 @@ struct TeamMapChannel: View {
     var body: some View {
         teamMap
             .overlay(alignment: .bottom) {
-                VStack(spacing: 10) {
-                    if !composing {
-                        if let team = room.team, room.state == "open" {
-                            LiveMapRecordingButton(route: showRoutes ? route : nil,
-                                                   channel: .team(team.planId), commentsEnabled: showDanmaku)
-                                .id(team.routeVersionId)
-                                .disabled(!recording.canResume && showRoutes && team.routeVersionId != nil && route == nil)
-                        }
-                        teamLocation
-                    }
-                    chatBar
+                if !layer.selection.isEmpty {
+                    HikingLivePeoplePanel(layer: layer, live: recording.liveInteraction,
+                                          profile: { person in layer.dismiss(); onProfile(person.author) },
+                                          onDirect: { openChat?($0, $1) }, reply: { person in
+                        layer.dismiss()
+                        onMention(person.name)
+                    })
+                } else {
+                    bottomControls
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -113,6 +113,21 @@ struct TeamMapChannel: View {
             .task(id: duration) { if duration > 0 { await share() } }
     }
 
+    private var bottomControls: some View {
+        VStack(spacing: 10) {
+            if !composing {
+                if let team = room.team, room.state == "open" {
+                    LiveMapRecordingButton(route: showRoutes ? route : nil,
+                                           channel: .team(team.planId), commentsEnabled: showDanmaku)
+                        .id(team.routeVersionId)
+                        .disabled(!recording.canResume && showRoutes && team.routeVersionId != nil && route == nil)
+                }
+                teamLocation
+            }
+            chatBar
+        }
+    }
+
     private var teamMap: some View {
         HikingLiveMapCanvas(layer: layer, people: visiblePeople, destination: destination,
                             routes: route.map { [$0] } ?? [], places: room.places ?? [], now: now,
@@ -120,19 +135,6 @@ struct TeamMapChannel: View {
                             showPeople: $showPeople, showDanmaku: $showDanmaku, onProfile: onProfile,
                             hasRoom: true, home: .channel(room.id), comments: comments,
                             focusTarget: focus, teamChannel: true)
-            .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
-                   onDismiss: {
-                defer { pendingProfile = nil }
-                if let pendingProfile, runtime.activeRoom?.id == room.id { onProfile(pendingProfile) }
-            }) {
-                LivePeopleSheet(layer: layer, reply: { person in
-                    layer.dismiss()
-                    onMention(person.name)
-                }, openProfile: { person in
-                    pendingProfile = person.author
-                    layer.dismiss()
-                })
-            }
     }
 
     @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
@@ -240,8 +242,12 @@ struct TeamMapChannel: View {
             destination = place
         }
         if let id = room.team?.routeVersionId, route == nil {
-            let result = try? await TrailTeamSession.verifiedRoute(id, destinationID: room.destinationId,
-                                                                   api: runtime.destinationAPI)
+            let result: HikingPublishedRoute?
+            if let info = room.team, info.teamOnly == true {
+                result = try? await runtime.api.teamRoute(id, planID: info.planId)
+            } else {
+                result = try? await TrailTeamSession.verifiedRoute(id, api: runtime.destinationAPI)
+            }
             guard !Task.isCancelled, epoch == generation else { return }
             route = result
             routeFailed = result == nil
@@ -275,8 +281,9 @@ struct TeamMapChannel: View {
                     }
                     return LivePerson(id: row.id, author: row.author, area: parts.joined(separator: " · "),
                         coordinate: .init(latitude: row.point.lat, longitude: row.point.lon),
-
-                        sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt), look: row.look)
+                        sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt),
+                        sourceRoomID: room.id, isMine: row.id == localSession || row.id == recording.liveInteraction.team.sessionID?.uuidString.lowercased(),
+                        look: row.look, teamOnly: true)
                 }
                 refreshFailed = false
             } catch { refreshFailed = true }
@@ -316,7 +323,11 @@ struct TeamMapChannel: View {
             let session: ChatSession = try await api.post(path, body: ChatTeamStartBody(clientSessionId: id, takeover: false,
                 policyVersion: 1, mode: "fixed", durationMinutes: duration, memberRevision: member, itineraryRevision: itinerary))
             let endpoint = path + session.id + "/"
-            defer { Task { let _: ChatAck? = try? await api.delete(endpoint) } }
+            localSession = session.id
+            defer {
+                if localSession == session.id { localSession = nil }
+                Task { let _: ChatAck? = try? await api.delete(endpoint) }
+            }
             try Task.checkCancellation()
             expires = try ChatWire.date(session.leaseUntil).addingTimeInterval(-offset)
             var sequence = 0

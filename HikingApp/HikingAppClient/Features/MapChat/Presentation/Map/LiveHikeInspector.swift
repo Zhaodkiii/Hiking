@@ -24,6 +24,7 @@ nonisolated struct LiveHikeResponse: Decodable {
 
 nonisolated final class LiveHikePin: MKPointAnnotation {
     var markerID: String?
+    var hasPhotos = false
 }
 
 @MainActor @Observable
@@ -74,7 +75,7 @@ final class LiveHikeInspector {
         self.map = nil
     }
 
-    @ObservationIgnored private var sessionID: UUID?
+    private(set) var sessionID: UUID?
     @ObservationIgnored private var viewerID: Int64?
     @ObservationIgnored private var trackHash: String?
     @ObservationIgnored private var markerHash: String?
@@ -96,54 +97,43 @@ final class LiveHikeInspector {
 
     func watch(_ person: LivePerson?, api: DestinationAPI) async {
         guard !Task.isCancelled else { return }
-        guard let person, !person.isMine, !person.teamOnly, let sid = UUID(uuidString: person.id),
+        guard let person, !person.isMine, let sid = person.hikeSessions.first,
               let owner = api.accountID, api.cloudAllowed() else { clear(); return }
+        let team = person.teamOnly || person.teamSessionID != nil
         if sessionID != sid || viewerID != owner { clear() }
         let client = HikingOSSBackend(baseURL: api.baseURL, accountID: owner, tokens: api.tokens)
         while !Task.isCancelled && api.cloudAllowed() {
             do {
-                let response: LiveHikeResponse = try await client.liveGet(sid)
+                var source = sid
+                var response: LiveHikeResponse = try await client.liveGet(source)
                 try Task.checkCancellation()
-                guard response.available, let id = response.activity else { clear(); return }
-                if result?.activity != id {
+                if !response.available, let fallback = person.hikeSessions.dropFirst().first {
+                    source = fallback
+                    response = try await client.liveGet(source)
+                    try Task.checkCancellation()
+                }
+                guard response.available, let id = response.activity else {
+                    clear()
+                    guard team else { return }
+                    try await Task.sleep(for: .seconds(10))
+                    continue
+                }
+                if result?.activity != id || sessionID != source {
                     clear()
                 }
-                sessionID = sid
+                sessionID = source
                 viewerID = owner
                 result = response
                 failed = false
-                if let file = response.track, trackHash != file.sha {
-                    let temp = try await download(file)
-                    defer { try? FileManager.default.removeItem(at: temp) }
-                    let track = try await HikingRestoredTrack.open(temp, activityID: id)
-                    let lines = await Self.lines(track, offline: offline)
-                    try Task.checkCancellation()
-                    draw(lines)
-                    trackHash = file.sha
-                }
-                if let file = response.markers, markerHash != file.sha {
-                    let temp = try await download(file)
-                    defer { try? FileManager.default.removeItem(at: temp) }
-                    let items = try await Self.readMarkers(temp)
-                    try Task.checkCancellation()
-                    markers = items
-                    if !items.contains(where: { $0.id == selected }) { selected = nil }
-                    updatePins()
-                    markerHash = file.sha
-                }
-                if refID != response.summary?.reference {
-                    map?.removeOverlays(reference)
-                    reference = []
-                    refID = nil
-                    if let target = response.summary?.reference,
-                       let route = try? await api.routeForFollowing(versionID: target.uuidString.lowercased()),
-                       let lines = route.geometry?.lines {
-                        try Task.checkCancellation()
-                        reference = polylines(offline ? lines : HikingCoordinates.project(lines))
-                        map?.addOverlays(reference, level: .aboveRoads)
-                        refID = target
-                    }
-                }
+                // Track, annotations and reference have independent lifetimes. Render
+                // each as soon as it arrives, without blocking on the largest file.
+                let files = response
+                async let marks = refreshMarkers(files.markers)
+                async let trace = refreshTrack(files.track, activity: id)
+                async let guide: Void = refreshReference(files.summary?.reference, api: api)
+                let (marksReady, trackReady, _) = await (marks, trace, guide)
+                try Task.checkCancellation()
+                failed = !marksReady || !trackReady
             } catch {
                 guard !Task.isCancelled else { return }
                 if case HikingOSSFileError.apiStatus(let status) = error, (400...499).contains(status) {
@@ -151,13 +141,60 @@ final class LiveHikeInspector {
                     return
                 }
                 failed = true
-                if Date().timeIntervalSince1970 - (result?.updated ?? 0) > 180 {
+                if team || Date().timeIntervalSince1970 - (result?.updated ?? 0) > 180 {
                     clear()
                     failed = true
                 }
             }
-            try? await Task.sleep(for: .seconds(failed ? 15 : 60))
+            try? await Task.sleep(for: .seconds(team ? 10 : (failed ? 15 : 60)))
         }
+    }
+
+    private func refreshTrack(_ file: LiveHikeResponse.File?, activity: UUID) async -> Bool {
+        guard let file, trackHash != file.sha else { return true }
+        do {
+            let temp = try await download(file)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let track = try await HikingRestoredTrack.open(temp, activityID: activity)
+            let lines = await Self.lines(track, offline: offline)
+            try Task.checkCancellation()
+            draw(lines)
+            trackHash = file.sha
+            return true
+        } catch { return false }
+    }
+
+    private func refreshMarkers(_ file: LiveHikeResponse.File?) async -> Bool {
+        guard !Task.isCancelled, markerHash != file?.sha else { return true }
+        // A changed manifest may have removed a photo. Drop stale content
+        // before the new download, even if the network is interrupted.
+        markers = []
+        updatePins()
+        markerHash = nil
+        guard let file else { selected = nil; return true }
+        do {
+            let temp = try await download(file)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let items = try await Self.readMarkers(temp)
+            try Task.checkCancellation()
+            markers = items
+            if !items.contains(where: { $0.id == selected }) { selected = nil }
+            updatePins()
+            markerHash = file.sha
+            return true
+        } catch { return false }
+    }
+
+    private func refreshReference(_ target: UUID?, api: DestinationAPI) async {
+        guard refID != target, !Task.isCancelled else { return }
+        map?.removeOverlays(reference)
+        reference = []
+        refID = nil
+        guard let target, let route = try? await api.routeForFollowing(versionID: target.uuidString.lowercased()),
+              let lines = route.geometry?.lines, !Task.isCancelled else { return }
+        reference = polylines(offline ? lines : HikingCoordinates.project(lines))
+        map?.addOverlays(reference, level: .aboveRoads)
+        refID = target
     }
 
     private func download(_ file: LiveHikeResponse.File) async throws -> URL {
@@ -266,6 +303,7 @@ final class LiveHikeInspector {
             pin.coordinate = offline ? raw : HikingCoordinates.display(raw)
             pin.title = item.title
             pin.markerID = item.id
+            pin.hasPhotos = !item.photos.isEmpty
             return pin
         }
         if avatarID == nil, let last {
@@ -296,7 +334,7 @@ final class LiveHikeInspector {
             ?? MKMarkerAnnotationView(annotation: pin, reuseIdentifier: key)
         view.annotation = pin
         view.markerTintColor = pin.markerID == nil ? UIColor(Color.outingGreen) : .systemOrange
-        view.glyphImage = UIImage(systemName: pin.markerID == nil ? "figure.hiking" : "flag.fill")
+        view.glyphImage = UIImage(systemName: pin.markerID == nil ? "figure.hiking" : (pin.hasPhotos ? "camera.fill" : "flag.fill"))
         view.displayPriority = .required
         return view
     }

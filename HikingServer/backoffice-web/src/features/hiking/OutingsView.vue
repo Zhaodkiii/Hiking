@@ -1,5 +1,5 @@
 <template>
-  <PageHeading title="同行管理" description="查看目的地同行日历和已公开的多人出发计划。" />
+  <PageHeading title="同行管理" description="查看同行日历、公开出发计划和本地队伍。" />
   <a-card>
     <a-tabs v-model:active-key="tab" @change="loadTab">
       <a-tab-pane key="calendar" tab="同行日历">
@@ -38,6 +38,9 @@
         </a-table>
         <a-button v-if="cursor" @click="loadPlans(true)">加载更多</a-button>
       </a-tab-pane>
+      <a-tab-pane v-if="auth.hasPermission('hiking:destinations:edit')" key="teams" tab="队伍管理">
+        <TeamSimulationView v-if="tab === 'teams'" />
+      </a-tab-pane>
     </a-tabs>
   </a-card>
   <a-drawer v-model:open="drawer" :title="detailDay + ' 同行名单'" :width="Math.min(520, windowWidth)">
@@ -55,6 +58,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import TeamSimulationView from './TeamSimulationView.vue';
+import { useAuthStore } from '../../stores/auth';
 import PageHeading from './PageHeading.vue';
 import { adminGet, dateText, type Destination, type Page } from './api';
 
@@ -70,7 +75,9 @@ const days = ref<Day[]>([]);
 const plans = ref<Plan[]>([]);
 const cursor = ref<string | null>();
 const route = useRoute();
-const tab = ref(route.query.tab === 'plans' ? 'plans' : 'calendar');
+const auth = useAuthStore();
+const tab = ref(route.query.tab === 'teams' && auth.hasPermission('hiking:destinations:edit')
+  ? 'teams' : route.query.tab === 'plans' ? 'plans' : 'calendar');
 const detailDay = ref('');
 const term = ref('');
 const detail = ref<Calendar>();

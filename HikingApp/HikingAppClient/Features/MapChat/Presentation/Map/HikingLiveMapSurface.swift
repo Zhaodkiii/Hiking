@@ -27,6 +27,7 @@ struct HikingLiveMapSurface: HikingMapContent {
     var detail: LiveRouteDetail? = nil
     var boundaryAPI: DestinationAPI? = nil
     var focusTarget: HikingMapSearchTarget?
+    var showStops: ((PublicRouteStops) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -66,6 +67,20 @@ struct HikingLiveMapSurface: HikingMapContent {
         private var tracks: [Track] = []
         private var inks: [ObjectIdentifier: (UIColor, CGFloat)] = [:]
         private var photoPin: HomePhotoPin?
+        private var stops: [PublicRoutePin] = []
+        private var stopsVersion: String?
+
+        private func updateStops(_ map: MKMapView, _ next: HikingLiveMapSurface) {
+            let selected = next.detail?.route ?? next.routes.first { $0.versionId == next.selectedID }
+            let visible = next.showTracks && next.layer.selection.isEmpty && selected?.waypoints?.isEmpty == false
+            let route = visible ? selected : nil
+            guard stopsVersion != route?.versionId else { return }
+            stopsVersion = route?.versionId
+            map.removeAnnotations(stops)
+            stops = route?.waypoints?.compactMap { PublicRoutePin($0) } ?? []
+            map.addAnnotations(stops)
+        }
+
         private var pins: [MKPointAnnotation] = []
         private var markerKeys: [String] = []
         private var hasFrame = false
@@ -148,6 +163,7 @@ struct HikingLiveMapSurface: HikingMapContent {
             }
             if redraw { draw(on: map) }
             updateMarkers(map)
+            updateStops(map, next)
             let photo = next.home.photoPin
             if photoPin !== photo {
                 if let photoPin { map.removeAnnotation(photoPin) }
@@ -322,6 +338,9 @@ struct HikingLiveMapSurface: HikingMapContent {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let pins = PublicRoutePin.group(annotation) {
+                return PublicRoutePin.view(annotation, pins: pins, map: mapView)
+            }
             if let photo = annotation as? HomePhotoPin, let api = model.boundaryAPI {
                 return photo.view(api: api)
             }
@@ -358,6 +377,14 @@ struct HikingLiveMapSurface: HikingMapContent {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let annotation = view.annotation else { return }
+            if let pins = PublicRoutePin.group(annotation) {
+                mapView.deselectAnnotation(annotation, animated: false)
+                guard let version = stopsVersion,
+                      let route = model.detail?.route ?? model.routes.first(where: { $0.versionId == version }),
+                      route.versionId == version, pins.allSatisfy({ stops.contains($0) }) else { return }
+                model.showStops?(PublicRouteStops(route: route, points: pins.map(\.point)))
+                return
+            }
             if let photo = annotation as? HomePhotoPin {
                 mapView.deselectAnnotation(photo, animated: false)
                 photo.open()

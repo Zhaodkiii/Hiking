@@ -15,6 +15,23 @@ class Trail:
         self.steps = list(accumulate((distance(a, b) for a, b in pairwise(self.coords)), initial=0))
         self.length = self.steps[-1]
 
+    def nearest(self, point):
+        """Project a WGS84 fix onto each leg using local metre scales."""
+        from math import cos, radians
+
+        x, y = point["lon"], point["lat"]
+        scale = cos(radians(y))
+        best, offset = float("inf"), 0
+        for i, ((a, b), (c, d)) in enumerate(pairwise(self.coords)):
+            dx, dy = (c - a) * scale, d - b
+            vx, vy = (x - a) * scale, y - b
+            t = min(1, max(0, (vx * dx + vy * dy) / max(dx * dx + dy * dy, 1e-24)))
+            gap = (vx - t * dx) ** 2 + (vy - t * dy) ** 2
+            if gap < best:
+                best = gap
+                offset = self.steps[i] + t * (self.steps[i + 1] - self.steps[i])
+        return offset
+
     def point(self, offset):
         # Reverse at the endpoints, never teleport between disconnected legs.
         offset = self.length - abs(offset % (2 * self.length) - self.length)
@@ -67,7 +84,7 @@ class Walker:
         self.offline_at = uniform(180, 1700)
         self.resume = 0
 
-    def move(self, elapsed, stamp):
+    def advance(self, elapsed):
         dt = max(0, elapsed - self.elapsed)
         self.elapsed = elapsed
         self.paused = (elapsed + self.phase) % 750 < 80
@@ -75,6 +92,9 @@ class Walker:
         if not self.paused:
             self.progress += dt * speed
             self.metres += dt * abs(speed)
+
+    def move(self, elapsed, stamp):
+        self.advance(elapsed)
         offset = self.offset + self.progress + self.rank * (9 + 3 * sin(elapsed / 140))
         if self.kind in ("visitor", "anonymous"):
             offset = self.offset + 12 * sin((elapsed + self.phase) / 70)

@@ -34,6 +34,7 @@ struct HikingLiveMapCanvas: View {
     @State private var locationError = false
     @State private var recenter = 0
     @Environment(ChatRuntime.self) private var runtime
+    @State private var stopSelection: PublicRouteStops?
     @State private var details: [LiveRouteDetail] = []
     @State private var failedVersion: String?
     @State private var retry = 0
@@ -56,7 +57,7 @@ struct HikingLiveMapCanvas: View {
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
                              detail: detail, boundaryAPI: runtime.destinationAPI,
-                             focusTarget: focusTarget)
+                             focusTarget: focusTarget, showStops: { stopSelection = $0 })
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
                 if home.mode.showsLiveControls { controls.padding(.top, teamChannel ? 0 : 52) }
@@ -80,6 +81,10 @@ struct HikingLiveMapCanvas: View {
             .onChange(of: home.live) {
                 location = nil
                 mode = home.satellite ? .satellite : .standard
+            }
+            .onChange(of: route?.versionId) { stopSelection = nil }
+            .sheet(item: $stopSelection) { selection in
+                PublicRouteStopSheet(selection: selection, api: runtime.destinationAPI)
             }
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }

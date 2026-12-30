@@ -402,3 +402,28 @@ class FieldActor(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["scene", "slot"], name="unique_field_actor_slot")]
+
+
+class TeamSimulation(models.Model):
+    plan = models.OneToOneField("hiking_plans.Plan", on_delete=models.CASCADE, related_name="simulation")
+    enabled = models.BooleanField(default=False)
+    mode = models.CharField(max_length=10, default="follow")
+    count = models.PositiveSmallIntegerField(default=6)
+    speed = models.FloatField(default=1.0)
+    dropout = models.BooleanField(default=True)
+    generation = models.UUIDField(default=uuid4)
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    heartbeat = models.DateTimeField(null=True)
+    message = models.CharField(max_length=250, blank=True)
+    sessions = models.JSONField(default=list)
+    # Slots actually enrolled by this run, including members later removed by the leader.
+    enrolled = models.JSONField(default=list)
+
+
+class TeamActor(models.Model):
+    scene = models.ForeignKey(TeamSimulation, on_delete=models.CASCADE, related_name="fieldactor_set")
+    slot = models.CharField(max_length=32)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["scene", "slot"], name="unique_team_actor_slot")]

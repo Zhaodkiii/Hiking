@@ -3,7 +3,8 @@ import Foundation
 
 /// Keep the projected detail separate from the overview, including across live location ticks.
 struct LiveRouteDetail {
-    let versionID: String
+    let route: HikingPublishedRoute
+    var versionID: String { route.versionId }
     let lines: [[CLLocationCoordinate2D]]
 
     static func focus(in routes: [HikingPublishedRoute], selectedID: String?,
@@ -13,7 +14,17 @@ struct LiveRouteDetail {
     }
 
     static func load(_ route: HikingPublishedRoute, api: DestinationAPI) async throws -> Self {
-        let version = try await api.routeForFollowing(versionID: route.versionId)
+        if route.teamOnly == true { return try await prepare(route, for: route) }
+        var version = try await api.routeForFollowing(versionID: route.versionId)
+        if version.waypoints == nil {
+            let metadata: HikingPublishedRoute?
+            if route.waypoints != nil { metadata = route }
+            else { metadata = try? await api.routeMetadata(versionID: route.versionId) }
+            if let metadata, metadata.id == route.id, metadata.versionId == route.versionId {
+                version.waypoints = metadata.waypoints
+                version.photos = metadata.photos
+            }
+        }
         return try await prepare(version, for: route)
     }
 
@@ -26,7 +37,7 @@ struct LiveRouteDetail {
         let projected = await project(geometry.lines)
         try Task.checkCancellation()
         guard !projected.isEmpty else { throw DestinationAPIError.response }
-        return Self(versionID: route.versionId, lines: projected)
+        return Self(route: version, lines: projected)
     }
 
     @concurrent private static func project(_ lines: [[CLLocationCoordinate2D]]) async -> [[CLLocationCoordinate2D]] {

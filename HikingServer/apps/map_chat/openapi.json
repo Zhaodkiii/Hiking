@@ -202,6 +202,141 @@
         }
       }
     },
+    "/api/v1/hiking/map-chat/plan-live/library/{version_id}/": {
+      "get": {
+        "operationId": "trailOwnedRoute",
+        "summary": "仅读取本人已转私密的线路",
+        "tags": [
+          "trail"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "version_id",
+                        "title",
+                        "geometry",
+                        "team_only",
+                        "distance_m",
+                        "waypoints"
+                      ],
+                      "properties": {
+                        "team_only": {
+                          "const": true
+                        }
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ]
+      }
+    },
+    "/api/v1/hiking/map-chat/plan-live/{plan_id}/route/{version_id}/": {
+      "get": {
+        "operationId": "trailPrivateRoute",
+        "summary": "读取本队当前私密线路",
+        "tags": [
+          "trail"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "version_id",
+                        "title",
+                        "geometry",
+                        "team_only",
+                        "distance_m",
+                        "waypoints"
+                      ],
+                      "properties": {
+                        "team_only": {
+                          "const": true
+                        }
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ]
+      }
+    },
     "/api/v1/hiking/map-chat/plan-live/{plan_id}/": {
       "get": {
         "operationId": "trailDetail",
@@ -8246,6 +8381,9 @@
       "PlanLiveSnapshot": {
         "type": "object",
         "properties": {
+          "team_only": {
+            "type": "boolean"
+          },
           "plan_id": {
             "type": "string",
             "format": "uuid"
@@ -8580,6 +8718,92 @@
       "TrailCommand": {
         "type": "object",
         "properties": {
+          "private_route": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "ascent_m": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "geometry": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "MultiLineString"
+                  },
+                  "coordinates": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1024,
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 30000,
+                      "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "items": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "coordinates"
+                ]
+              },
+              "waypoints": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 500,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "lon": {
+                      "type": "number"
+                    },
+                    "lat": {
+                      "type": "number"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "lon",
+                    "lat"
+                  ]
+                }
+              },
+              "team_photos": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "string",
+                  "maxLength": 220000
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "geometry"
+            ]
+          },
           "action": {
             "type": "string",
             "enum": [
@@ -10019,6 +10243,9 @@
       "PlanInfo": {
         "type": "object",
         "properties": {
+          "team_only": {
+            "type": "boolean"
+          },
           "plan_id": {
             "type": "string",
             "format": "uuid"

@@ -100,7 +100,7 @@ final class HikingReplayWalker: SCNView {
     required init?(coder: NSCoder) { nil }
 
     func pose(phase: Double, heading: Double, walking: Bool, grade: Double = 0, celebration: Double = 0, poseTime: Double? = nil, strength: Double = 1,
-              cheerTime: Double = 0, jump: Double = 0, crouch: Double = 0) {
+              cheerTime: Double = 0, jump: Double = 0, crouch: Double = 0, bank: Double = 0, pace: Double = 0, effort: Double = 0) {
         guard ready else { return }
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
@@ -119,7 +119,9 @@ final class HikingReplayWalker: SCNView {
             let lift = ease((t - 0.19) / 0.55) * (1 - ease((t - 1.30) / 0.65))
             let click = max(0, 1 - abs(t - Float(HikingRecapTimeline.shutter)) / 0.1)
             let walkingWeight: Float = walking ? Float(strength) : 0
-            let stride = walkingWeight * (0.86 * sin(cycle) + 0.14 * sin(3 * cycle))
+            let uphill = Float(effort) * walkingWeight
+            let tempo = Float(pace) * walkingWeight
+            let stride = walkingWeight * (1 + 0.28 * tempo - 0.23 * uphill) * (0.86 * sin(cycle) + 0.14 * sin(3 * cycle))
             let angle = Float.pi - Float(heading) * .pi / 180
             let yaw = atan2(sin(angle), cos(angle))
             let portrait: Float = yaw < 0 ? -0.38 : 0.38
@@ -128,12 +130,17 @@ final class HikingReplayWalker: SCNView {
                 let sign: Float = i == 0 ? 1 : -1
                 let swing = max(0, sign * cos(cycle))
                 leg.eulerAngles.x = sign * (0.39 * stride + 0.45 * air)
-                leg.position.y = leg.pivot.m42 + 0.075 * walkingWeight * swing * swing
+                leg.position.y = leg.pivot.m42 + (0.075 + 0.052 * uphill + 0.023 * tempo) * walkingWeight * swing * swing
             }
             torso?.position.y = torsoHeight + 0.016 * stride * stride - 0.025 * aiming - 0.13 * bend
-            torso?.eulerAngles.y = 0.11 * stride
+            torso?.eulerAngles.y = (0.11 + 0.035 * tempo) * stride
+            equipment?.eulerAngles.y = 0.095 * stride * (1 + 0.48 * tempo)
+            originalShoulders?.eulerAngles.y = equipment?.eulerAngles.y ?? 0
             torso?.eulerAngles.x = walkingWeight * (0.04 + Float(max(-0.05, min(0.1, grade / 180))))
+            torso?.eulerAngles.x += 0.18 * uphill + 0.08 * max(0, tempo)
+            torso?.position.y -= uphill * (0.032 + 0.012 * cos(cycle * 2))
             head?.eulerAngles.x = 0.11 * aiming - 0.08 * lift + 0.035 * click + 0.15 * bend - 0.14 * air
+            head?.eulerAngles.x += uphill * (0.09 + 0.06 * cos(cycle * 2))
             head?.eulerAngles.y = -0.07 * stride + 0.12 * aiming * (1 - lift)
             let camera = t > 0.12 && t < 2.20
             cameraRig?.isHidden = !camera
@@ -146,6 +153,7 @@ final class HikingReplayWalker: SCNView {
             let wave = ease((cheer - 0.25) / 0.2) * (1 - ease((cheer - 1.35) / 0.30))
             sleeve?.eulerAngles.z = turn * 0.35 * sin(Float(celebration) * 15) + 0.65 * wave * sin(cheer * 16)
             torso?.eulerAngles.z = 0.11 * wave * sin(cheer * 8) + 0.03 * walkingWeight * cos(cycle)
+                - 0.105 * Float(bank) * walkingWeight
             SCNTransaction.commit()
             setNeedsDisplay()
             return
@@ -153,7 +161,7 @@ final class HikingReplayWalker: SCNView {
         model.simdOrientation = simd_quatf(angle: 0, axis: V(0,1,0))
         for (key, joint) in bones { if let base = rest[key] { joint.simdOrientation = base } }
         let a = Float(phase) * 2 * .pi
-        let swing: Float = walking ? sin(a) : 0
+        let swing: Float = walking ? sin(a) * Float(1 + 0.26 * pace - 0.20 * effort) : 0
         let incline = Float(max(-1, min(1, grade / 35)))
         let bob: Float = walking ? (0.013 + 0.006 * abs(incline)) * swing * swing : 0
         let weightShift: Float = walking ? 0.022 * cos(a) : 0
@@ -162,7 +170,7 @@ final class HikingReplayWalker: SCNView {
             guard let node = bones[name] else { return }
             node.simdWorldOrientation = simd_quatf(angle: angle, axis: axis) * node.simdWorldOrientation
         }
-        tilt("spine", 0.08 + 0.15 * incline)
+        tilt("spine", 0.08 + 0.15 * incline + Float(0.13 * effort + 0.08 * max(0, pace)))
         tilt("pelvis", -swing * 0.055, axis: V(0,1,0))
         tilt("chest", swing * 0.13, axis: V(0,1,0))
         tilt("neck", -0.06)

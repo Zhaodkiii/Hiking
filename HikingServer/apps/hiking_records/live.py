@@ -1,4 +1,4 @@
-"""An avatar lease gates reads. Activity coordinates and images stay in OSS."""
+"""Independent avatar and team leases gate the same live recording. Activity coordinates and images stay in OSS."""
 
 import base64
 import math
@@ -7,6 +7,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 from django.utils.timezone import now
 from map_chat import sharing
 from map_chat.core import Failure
@@ -59,16 +60,17 @@ class Summary(serializers.Serializer):
 
 
 class Update(serializers.Serializer):
-    session = serializers.UUIDField()
+    session = serializers.UUIDField(required=False)
+    team_session = serializers.UUIDField(required=False)
     track = Blob(required=False)
     markers = Blob()
     receipt = serializers.CharField(required=False, max_length=2048)
     summary = Summary(required=False)
 
 
-def visible(user, sid, publishing=False):
+def visible(user, sid, kind, publishing=False):
     try:
-        return sharing.live_avatar_owner(user, sid, publishing=publishing)
+        return sharing.live_owner(user, sid, kind, publishing=publishing)
     except Failure:
         return None
 
@@ -76,18 +78,28 @@ def visible(user, sid, publishing=False):
 def current(user, sid):
     activity = (
         HikingActivity.objects.filter(
-            live_session=sid, sync_revision=0, deleted_at=None, live_at__gt=now() - timedelta(minutes=15)
+            Q(live_session=sid) | Q(live_team_session=sid), sync_revision=0, deleted_at=None, live_at__gt=now() - timedelta(minutes=15)
         )
         .order_by("-live_at")
         .first()
     )
-    if activity and visible(user, str(sid)) == activity.owner_id:
-        return activity
+    if activity:
+        kind = "team" if str(activity.live_team_session) == str(sid) else "avatar"
+        if visible(user, str(sid), kind) == activity.owner_id:
+            return activity
 
 
 class LiveWrite(PrivateJSONView):
     def delete(self, request, activity_id):
-        HikingActivity.objects.filter(owner=request.user, uuid=activity_id).update(live_session=None)
+        scope = request.query_params.get("scope", "all")
+        if scope not in ("avatar", "team", "all"):
+            raise APIError("INVALID_ARGUMENT", status_code=400)
+        fields = {}
+        if scope != "team":
+            fields["live_session"] = None
+        if scope != "avatar":
+            fields["live_team_session"] = None
+        HikingActivity.objects.filter(owner=request.user, uuid=activity_id).update(**fields)
         return success_response({"ok": True})
 
     @transaction.atomic
@@ -95,9 +107,13 @@ class LiveWrite(PrivateJSONView):
         form = Update(data=request.data)
         form.is_valid(raise_exception=True)
         body = form.validated_data
-        sid = str(body["session"])
-        if visible(request.user, sid, True) != request.user.pk:
-            raise APIError("SESSION_EXPIRED", status_code=403)
+        sid = body.get("session")
+        team_sid = body.get("team_session")
+        if not sid and not team_sid:
+            raise APIError("INVALID_ARGUMENT", status_code=400)
+        for kind, session in (("avatar", sid), ("team", team_sid)):
+            if session and visible(request.user, str(session), kind, True) != request.user.pk:
+                raise APIError("SESSION_EXPIRED", status_code=403)
         activity, _ = HikingActivity.objects.select_for_update().get_or_create(
             uuid=activity_id, defaults={"owner": request.user}
         )
@@ -109,8 +125,17 @@ class LiveWrite(PrivateJSONView):
         ):
             raise APIError("ACTIVITY_UNAVAILABLE", status_code=409)
         blobs = {k: body[k] for k in FILES if k in body}
-        proof = [str(activity_id), sid, blobs]
+        proof = [str(activity_id), str(sid), blobs]
+        if team_sid:
+            proof.append(str(team_sid))
         if "receipt" not in body:
+            # Revoke removed audiences before issuing write access to shared object keys.
+            if activity.live_session != sid or activity.live_team_session != team_sid:
+                if activity.live_session != sid:
+                    activity.live_session = None
+                if activity.live_team_session != team_sid:
+                    activity.live_team_session = None
+                activity.save(update_fields=["live_session", "live_team_session"])
             grants = {}
             if not activity.live_at:
                 # Remember a first PUT even if the client never acknowledges it.
@@ -144,13 +169,14 @@ class LiveWrite(PrivateJSONView):
             valid = False
         if not valid or "summary" not in body:
             raise APIError("INVALID_RECEIPT", status_code=400)
-        HikingActivity.objects.filter(live_session=sid, owner=request.user).exclude(pk=activity.pk).update(
-            live_session=None
-        )
-        activity.live_session = sid
+        for field, session in (("live_session", sid), ("live_team_session", team_sid)):
+            if session:
+                HikingActivity.objects.filter(owner=request.user, **{field: session}).exclude(
+                    pk=activity.pk).update(**{field: None})
+            setattr(activity, field, session)
         activity.live_at = now()
         activity.live_summary = {**blobs, "stats": body["summary"]}
-        activity.save(update_fields=["live_session", "live_at", "live_summary"])
+        activity.save(update_fields=["live_session", "live_team_session", "live_at", "live_summary"])
         return success_response({"ok": True})
 
 

@@ -1,0 +1,149 @@
+from datetime import timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.test import LiveServerTestCase, override_settings
+from django.utils.timezone import now
+from hiking_plans.models import Participant, Plan
+from map_chat import test_sharing
+from map_chat.models import Room
+from map_chat.trail import join
+
+from simulator.scene import cleanup, identity
+from simulator.team import TeamScene, plan_trail, reconcile
+
+from .models import Route, RouteVersion, TeamSimulation
+from .test_simulator import LocalMobile
+
+ROOT = "/api/admin/v1/hiking/team-simulations/"
+
+
+@override_settings(IM_TRAIL_TEAMS=True, FIELD_SIMULATOR=True)
+class TeamTests(LiveServerTestCase):
+    def setUp(self):
+        test_sharing.SharingTests.setUp(self)
+        dest = self.room.destination
+        route = Route.objects.create(destination=dest, status="published")
+        version = RouteVersion.objects.create(
+            route=route,
+            title="山脊线",
+            version_no=1,
+            primary_destination=dest,
+            distance_m=3000,
+            geometry={"type": "MultiLineString", "coordinates": [[[110, 30], [110.02, 30], [110.02, 30.01]]]},
+        )
+        route.published_version = version
+        route.save()
+        self.plan = Plan.objects.create(
+            organizer=self.a,
+            client_uuid=uuid4(),
+            destination=dest,
+            route_version=version,
+            title="邀请队",
+            visibility="invite",
+            lifecycle="confirmed",
+            max_people=4,
+            starts_at=now(),
+            ends_eta=now() + timedelta(hours=5),
+            itinerary_revision=2,
+        )
+        join(self.plan, self.b)
+        self.url = f"{ROOT}{self.plan.uuid}/"
+        self.admin = get_user_model().objects.create_superuser("manager")
+        self.api = LocalMobile(self.live_server_url)
+        self.addCleanup(self.api.http.close)
+
+    def toggle(self, **data):
+        self.client.force_authenticate(self.admin)
+        result = self.client.post(self.url, data, format="json")
+        self.assertEqual(result.status_code, 200, result.content)
+        return TeamSimulation.objects.get(plan=self.plan)
+
+    def test_permissions(self):
+        self.assertEqual(self.client.get(ROOT).status_code, 403)
+        self.client.force_authenticate(self.admin)
+        with override_settings(FIELD_SIMULATOR=False):
+            self.assertEqual(self.client.post(self.url, {"enabled": True}, format="json").status_code, 403)
+        self.assertEqual(
+            self.client.post(self.url, {"enabled": True, "count": -1}, format="json").status_code, 400
+        )
+
+    @patch("hiking_records.live.bucket_for_upload")
+    @patch("accounts.avatars.bucket")
+    def test_modes(self, avatars, bucket):
+        avatars.return_value.sign_url.return_value = bucket.return_value.sign_url.return_value = (
+            "https://oss.example/test"
+        )
+        c = self.toggle(enabled=True, mode="follow")
+        actors = [identity(c, str(i)) for i in range(6)]
+        members = reconcile(c, actors)
+        self.assertEqual(len(members), 2)
+        row = self.client.get(ROOT, {"q": "邀请"}).json()["data"]["items"][0]
+        self.assertEqual((row["real"], row["simulated"]), (2, 2))
+        run = TeamScene(c, self.api, plan_trail(self.plan), members)
+        run.refresh_members()
+        run.tick()
+        self.assertFalse(run.errors)
+        w = run.walkers[0]
+        self.assertEqual(w.progress, 0)
+        self.client.force_authenticate(self.a)
+        path = self.root + f"teams/{self.plan.uuid}/"
+        positions = self.client.get(path + "positions/").json()["data"]["items"]
+        self.assertEqual(len(positions), 2)
+        revision = Room.objects.get(plan=self.plan).member_revision
+        lease = test_sharing.SharingTests.call(
+            self,
+            "post",
+            path + "live/",
+            takeover=False,
+            policy_version=1,
+            client_session_id=str(uuid4()),
+            member_revision=revision,
+            itinerary_revision=2,
+        )
+        test_sharing.SharingTests.call(
+            self,
+            "put",
+            path + "live/" + lease["session_id"] + "/",
+            member_revision=revision,
+            seq="1",
+            generation=lease["generation"],
+            point={"lon": 110.01, "lat": 30},
+            sampled_at=now().isoformat(),
+            accuracy_m=6,
+        )
+        run.refresh_members()
+        self.assertGreater(run.leader, 900)
+        run.update(w, 60)
+        self.assertGreater(w.progress, 0)
+        self.assertTrue(
+            self.client.get("/api/v1/hiking/live/" + w.leases["team"]["session_id"] + "/").json()["data"][
+                "available"
+            ]
+        )
+        self.assertFalse(self.client.get(self.path).json()["data"]["items"])
+        cleanup(c, self.api)
+        c = self.toggle(enabled=True, mode="auto", speed=1.3)
+        run = TeamScene(c, self.api, plan_trail(self.plan), reconcile(c, actors))
+        run.refresh_members()
+        w = run.walkers[0]
+        w.phase = 100
+        run.update(w, 60)
+        self.assertGreater(w.progress, 35)
+        participant = Participant.objects.get(plan=self.plan, user=w.actor.user)
+        participant.status = "removed"
+        participant.save()
+        run.refresh_members()
+        self.assertEqual(len(run.walkers), 1)
+        self.assertEqual(len(reconcile(c, actors)), 1)
+        c = self.toggle(enabled=False)
+        cleanup(c, self.api)
+        reconcile(c, [])
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.lifecycle, "confirmed")
+        self.assertEqual(self.plan.organizer_id, self.a.pk)
+        self.assertEqual(
+            list(self.plan.participants.filter(status="accepted").values_list("user_id", flat=True)),
+            [self.b.pk],
+        )

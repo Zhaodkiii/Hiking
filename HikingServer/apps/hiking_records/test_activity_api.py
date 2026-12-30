@@ -15,6 +15,24 @@ START = "2026-12-10T00:00:00Z"
 END = "2026-12-10T00:01:00Z"
 
 
+def ready_photo(owner, activity_id):
+    """Use a verified file row to exercise revision authorization independently of OSS."""
+    activity = HikingActivity.objects.get(uuid=activity_id)
+    file_id = uuid4()
+    key = f"hiking/dev/private/activities/{activity.uuid}/photos/{file_id}/original.jpg"
+    sha = sha256(b"example activity photo").hexdigest()
+    managed_file = ManagedFile.objects.create(
+        user=owner, file_uuid=file_id, original_name="original.jpg",
+        mime_type="image/jpeg", object_key=key, file_size=22, is_public=False,
+    )
+    return HikingUploadSession.objects.create(
+        owner=owner, activity=activity, client_file_uuid=uuid4(), file_uuid=file_id,
+        purpose=HikingUploadSession.Purpose.PHOTO, mime_type="image/jpeg",
+        size_bytes=22, sha256=sha, bucket="activity-http-test",
+        final_key=key, file=managed_file,
+    )
+
+
 @override_settings(ALIYUN_OSS_BUCKET="activity-http-test", HIKING_OSS_ENV="dev")
 class HikingActivityHTTPTests(APITestCase):
     def setUp(self):
@@ -51,21 +69,7 @@ class HikingActivityHTTPTests(APITestCase):
         }, format="json")
 
     def ready_file(self, activity_id=None):
-        """Use a verified file row to exercise revision authorization independently of OSS."""
-        activity = HikingActivity.objects.get(uuid=activity_id or self.activity_id)
-        file_id = uuid4()
-        key = f"hiking/dev/private/activities/{activity.uuid}/photos/{file_id}/original.jpg"
-        sha = sha256(b"example activity photo").hexdigest()
-        managed_file = ManagedFile.objects.create(
-            user=self.owner, file_uuid=file_id, original_name="original.jpg",
-            mime_type="image/jpeg", object_key=key, file_size=22, is_public=False,
-        )
-        return HikingUploadSession.objects.create(
-            owner=self.owner, activity=activity, client_file_uuid=uuid4(), file_uuid=file_id,
-            purpose=HikingUploadSession.Purpose.PHOTO, mime_type="image/jpeg",
-            size_bytes=22, sha256=sha, bucket="activity-http-test",
-            final_key=key, file=managed_file,
-        )
+        return ready_photo(self.owner, activity_id or self.activity_id)
 
     def test_atomic_client_snapshot_without_separate_shell(self):
         payload = self.revision_payload(distance_m=42)

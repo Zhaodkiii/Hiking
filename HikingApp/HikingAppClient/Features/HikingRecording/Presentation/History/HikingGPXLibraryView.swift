@@ -387,16 +387,7 @@ struct HikingGPXLibraryView: View {
             return
         }
         do {
-            var results: [HikingOwnedRoute] = []
-            var cursor: String?
-            var seen = Set<String>()
-            repeat {
-                let page = try await api.ownedRoutes(cursor: cursor)
-                try Task.checkCancellation()
-                results += page.items
-                cursor = page.nextCursor
-                if let cursor, !seen.insert(cursor).inserted { throw HikingGPXDocument.SourceError.invalid }
-            } while cursor != nil
+            let results = try await api.allOwnedRoutes()
             guard token == request, account == self.api?.accountID else { return }
             remote = results
             verified = true

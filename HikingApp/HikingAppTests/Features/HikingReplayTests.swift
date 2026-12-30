@@ -133,25 +133,98 @@ nonisolated final class HikingReplayTests: XCTestCase {
         XCTAssertNil(timeline.frame(timeline.duration).photo)
     }
 
-    @MainActor func testPhotoCuePrefersMidpointAndKeepsOriginalPin() throws {
+    @MainActor func testPhotoCuesStayAtTheirOriginalPins() throws {
         let path = try XCTUnwrap(HikingReplayPath(lines: [[p(0), p(0.01)]], heights: []))
         let stops = [0.0, 0.04, 0.48, 1.0].map { fraction in
             HikingReplayStop(coordinate: path.frame(at: fraction).coordinate, distance: fraction * path.length,
                              photo: URL(fileURLWithPath: "/tmp/\(fraction).jpg"), symbol: "photo", title: "")
         }
         let all = HikingRecapTimeline(path: path, stops: stops)
-        XCTAssertEqual(all.highlights.count, 1)
+        XCTAssertEqual(all.highlights.count, 2)
         XCTAssertEqual(all.highlights.first?.url, stops[2].photo)
         for stop in [stops[0], stops[1], stops[3]] {
             let timeline = HikingRecapTimeline(path: path, stops: [stop])
             let cue = try XCTUnwrap(timeline.highlights.first)
-            XCTAssertNil(timeline.frame(0).poseTime)
-            XCTAssertNil(timeline.frame(timeline.walk * 0.25).poseTime)
-            XCTAssertEqual(timeline.frame(cue.at + 1).progress, 0.5, accuracy: 0.001)
+            XCTAssertEqual(timeline.frame(cue.at + 1).progress, stop.distance / path.length, accuracy: 0.001)
             XCTAssertEqual(timeline.frame(cue.at + 1).photo, stop.photo)
             XCTAssertEqual(timeline.displayStops.first?.coordinate.longitude, stop.coordinate.longitude)
         }
         XCTAssertTrue(HikingRecapTimeline(path: path, stops: []).highlights.isEmpty)
+    }
+
+    @MainActor func testMilestonesAndMixedRecap() throws {
+        let path = try XCTUnwrap(HikingReplayPath(lines: [[p(0), p(0.002), p(0.01)]], heights: [[1, 345, 4]]))
+        let plain = HikingRecapTimeline(path: path, stops: [])
+        XCTAssertEqual(plain.moments.map(\.symbol), ["mountain.2.fill", "flag.checkered"])
+        XCTAssertTrue(plain.moments[0].title.contains("345"))
+        let flat = try XCTUnwrap(HikingReplayPath(lines: [[p(0),p(0.01)]], heights: []))
+        XCTAssertEqual(HikingRecapTimeline(path: flat, stops: []).moments.map(\.symbol), ["flag.checkered"])
+        let photos = [URL(fileURLWithPath: "/a.jpg"), URL(fileURLWithPath: "/b.jpg")]
+        let place = HikingReplayStop(coordinate: path.frame(at: 0.6).coordinate, distance: path.length * 0.6,
+                                     photo: photos[0], group: photos, symbol: "photo", title: "")
+        let flags = [0.1, 0.35, 0.85].map { fraction in
+            HikingReplayStop(coordinate: path.frame(at: fraction).coordinate, distance: path.length * fraction,
+                             photo: nil, symbol: "flag", title: "Trail")
+        }
+        let mixed = HikingRecapTimeline(path: path, stops: flags + [place])
+        XCTAssertEqual(mixed.highlights.map(\.url), photos)
+        XCTAssertEqual(mixed.moments.filter { $0.title == "Trail" }.count, 2)
+        XCTAssertLessThanOrEqual(mixed.moments.count, 6)
+        for timeline in [plain, mixed] {
+            var offset = 0.0
+            for event in timeline.moments {
+                let at = offset + event.at
+                let frame = timeline.frame(at + (event.photo == nil ? 0 : 1))
+                XCTAssertEqual(frame.resting, event.photo != nil)
+                if event.photo == nil {
+                    XCTAssertGreaterThan(timeline.frame(at + 0.1).progress, timeline.frame(at - 0.1).progress)
+                    XCTAssertNil(frame.poseTime)
+                }
+                XCTAssertEqual(frame.photo, event.photo)
+                if event.photo == nil { XCTAssertEqual(frame.shot.badge?.title, event.title) }
+                offset += event.duration
+            }
+            var last = 0.0
+            for tick in 0...Int(timeline.duration * 60) {
+                let progress = timeline.frame(Double(tick) / 60).progress
+                XCTAssertGreaterThanOrEqual(progress, last - 1e-10)
+                last = progress
+            }
+            XCTAssertEqual(last, 1)
+        }
+    }
+
+    @MainActor func testSpeedClimbAndInteractionBudget() throws {
+        let points = (0...100).map { p(Double($0) * 0.00009) }
+        let heights = (0...100).map { Optional(Double($0) * 1.2) }
+        let path = try XCTUnwrap(HikingReplayPath(lines: [points], heights: [heights]))
+        var time = 0.0
+        var samples = [HikingMapSample]()
+        for i in 0...100 {
+            if i == 42 { time += 120 }
+            time += (21...30).contains(i) ? 5 : ((70...81).contains(i) ? 18 : 9)
+            samples.append(HikingMapSample(timestamp: time, altitude: heights[i]))
+        }
+        let replay = HikingRecapTimeline(path: path, stops: [], samples: [samples])
+        let symbols = replay.moments.map(\.symbol)
+        XCTAssertTrue(symbols.contains("hare.fill"))
+        XCTAssertTrue(symbols.contains("tortoise.fill"))
+        for event in replay.moments {
+            let shot = replay.frame(event.at).shot
+            if event.symbol == "hare.fill" { XCTAssertGreaterThan(shot.pace, 0.8) }
+            if event.symbol == "tortoise.fill" { XCTAssertLessThan(shot.pace, -0.8) }
+        }
+        XCTAssertTrue(HikingRecapTimeline(path: path, stops: []).moments.contains { $0.symbol == "figure.hiking" })
+        let stops = (1...90).map { index in
+            HikingReplayStop(coordinate: points[index], distance: path.length * Double(index) / 100,
+                             photo: index.isMultiple(of: 2) ? URL(fileURLWithPath: "/p-\(index).jpg") : nil,
+                             symbol: "flag", title: "Marker")
+        }
+        let busy = HikingRecapTimeline(path: path, stops: stops, samples: [samples])
+        XCTAssertEqual(busy.highlights.count, 2)
+        XCTAssertEqual(busy.moments.filter { $0.title == "Marker" }.count, 2)
+        XCTAssertLessThanOrEqual(busy.moments.count, 6)
+        for (a,b) in zip(busy.moments, busy.moments.dropFirst()) { XCTAssertGreaterThanOrEqual(b.at - a.at, 0.89) }
     }
 
     @MainActor func testWardrobeWalker() throws {
@@ -215,7 +288,7 @@ nonisolated final class HikingReplayTests: XCTestCase {
         (22.421613, 114.332448, 154.2),
     ]
 
-    @MainActor func testReplayScreenKeepsEntireRouteVisible() async throws {
+    @MainActor func testReplayFollowsWalkerThenRestoresOverview() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }
@@ -250,7 +323,7 @@ nonisolated final class HikingReplayTests: XCTestCase {
         let ink = try XCTUnwrap(map.subviews.compactMap { $0 as? ReplayRouteInk }.first)
         XCTAssertTrue(ink.hasRoute)
         XCTAssertGreaterThan(ink.progress, 0)
-        let before = map.centerCoordinate
+        var followWidth = Double.infinity
         func capture(_ name: String) {
             let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
@@ -265,20 +338,329 @@ nonisolated final class HikingReplayTests: XCTestCase {
             if index == 0 || index == 4 || index == 5 { capture("Walk-\(index)") }
             if !UIAccessibility.isReduceMotionEnabled {
                 XCTAssertEqual(map.camera.pitch, 0, accuracy: 0.01)
-                XCTAssertEqual(map.centerCoordinate.latitude, before.latitude, accuracy: 0.000001)
-                XCTAssertEqual(map.centerCoordinate.longitude, before.longitude, accuracy: 0.000001)
-                for sample in path.parts.joined() {
-                    XCTAssertTrue(map.bounds.insetBy(dx: 16, dy: 64).contains(map.convert(sample.coordinate, toPointTo: map)))
-                }
-                XCTAssertNotNil(map.subviews.flatMap(\.subviews).first { $0 is HikingReplayWalker })
+                let walker = try XCTUnwrap(map.subviews.flatMap(\.subviews).first { $0 is HikingReplayWalker })
+                let feet = try XCTUnwrap(walker.superview).center
+                XCTAssertTrue(map.bounds.insetBy(dx: map.bounds.width * 0.23, dy: 80).contains(feet))
+                followWidth = min(followWidth, map.visibleMapRect.width)
             }
         }
         try await Task.sleep(for: .seconds(10))
         XCTAssertEqual(finishes, 1)
         XCTAssertEqual(map.camera.pitch, 0, accuracy: 1)
-        XCTAssertEqual(map.centerCoordinate.latitude, before.latitude, accuracy: 0.000001)
-        XCTAssertEqual(map.centerCoordinate.longitude, before.longitude, accuracy: 0.000001)
+        XCTAssertTrue(map.visibleMapRect.contains(ink.extent))
+        XCTAssertGreaterThan(map.visibleMapRect.width, followWidth * 2)
         XCTAssertEqual(ink.progress, 1, accuracy: 0.001)
         capture("Recap")
+    }
+
+    @MainActor func testDenseSwitchbacksSmoothOnlyTheCamera() throws {
+        // 40 sharp reversals with 100 GPS samples per leg, outside any coordinate conversion region.
+        var points = [CLLocationCoordinate2D]()
+        for i in 0...4000 {
+            let offset = Double(abs(i % 200 - 100)) / 100
+            points.append(.init(latitude: 46 + Double(i) * 0.000006, longitude: 8 + offset * 0.0016))
+        }
+        let path = try XCTUnwrap(HikingReplayPath(lines: [points], heights: []))
+        let camera = ReplayCameraTrack(path: path)
+        let width = MKMapPoint(points[0]).y - MKMapPoint(points[4000]).y
+        var motion = 0.0, raw = 0.0
+        var previous: (x: Double, foot: Double)?
+        let timeline = HikingRecapTimeline(path: path, stops: [])
+        for i in 60...540 {
+            let seconds = path.replayWalkDuration * Double(i) / 600
+            let state = timeline.frame(seconds)
+            let frame = path.frame(at: state.progress)
+            let feet = MKMapPoint(frame.coordinate)
+            let center = camera.center(at: state.shot.seconds, part: frame.part, feet: feet, width: width / 3)
+            if let previous {
+                motion += abs(center.x - previous.x)
+                raw += abs(feet.x - previous.foot)
+            }
+            previous = (center.x, feet.x)
+        }
+        XCTAssertGreaterThan(raw, 0)
+        XCTAssertLessThan(motion, raw * 0.1)
+        print("Switchback lateral travel camera/feet", motion / raw)
+        XCTAssertEqual(path.parts.count, 1)
+        XCTAssertEqual(path.parts[0].count, points.count)
+        for (original, vertex) in zip(points, path.parts[0]) {
+            XCTAssertEqual(vertex.coordinate.latitude, original.latitude, accuracy: 1e-10)
+            XCTAssertEqual(vertex.coordinate.longitude, original.longitude, accuracy: 1e-10)
+            let foot = path.frame(at: vertex.distance / path.length).coordinate
+            XCTAssertEqual(foot.latitude, original.latitude, accuracy: 1e-9)
+            XCTAssertEqual(foot.longitude, original.longitude, accuracy: 1e-9)
+        }
+    }
+
+    @MainActor func testWalkerNeverBridgesRecordingGaps() throws {
+        let path = try XCTUnwrap(HikingReplayPath(lines: [[p(0),p(0.01)], [p(3),p(3.01)]], heights: []))
+        for progress in [0, 0.499, 0.501, 1.0] {
+            let frame = path.frame(at: progress)
+            let motion = ReplayWalkerMotion(path: path, frame: frame, progress: progress,
+                                            pointsPerMeter: 1, closeUp: 0, fallback: 90)
+            XCTAssertEqual(motion.heading, 90, accuracy: 0.001)
+            XCTAssertLessThan(hypot(motion.offset.dx, motion.offset.dy), 0.2)
+        }
+    }
+
+    @MainActor private func verifyWalker(_ path: HikingReplayPath, stops: [HikingReplayStop]) {
+        let timeline = HikingRecapTimeline(path: path, stops: stops)
+        let camera = ReplayCameraTrack(path: path)
+        let extent = ReplayRouteInk(path: path).extent
+        let width = max(extent.width * 1.42, extent.height * 0.77) / 2.35
+        let unit = 402 / width
+        var before = [CGPoint](), after = [CGPoint]()
+        for i in 0...Int(timeline.duration * 60) {
+            let state = timeline.frame(Double(i) / 60)
+            let frame = path.frame(at: state.progress)
+            let feet = MKMapPoint(frame.coordinate)
+            let center = camera.center(at: state.shot.seconds, part: frame.part, feet: feet, width: width)
+            let position = CGPoint(x: (feet.x - center.x) * unit, y: (feet.y - center.y) * unit)
+            let scale = unit * MKMapPointsPerMeterAtLatitude(frame.coordinate.latitude)
+            let result = ReplayWalkerMotion(path: path, frame: frame, progress: state.progress,
+                                            pointsPerMeter: scale, closeUp: state.shot.closeUp, fallback: 0)
+            XCTAssertLessThanOrEqual(hypot(result.offset.dx, result.offset.dy), 10.00001)
+            if state.resting || state.progress == 1 || state.progress == 0 {
+                XCTAssertEqual(hypot(result.offset.dx, result.offset.dy), 0, accuracy: 0.001)
+            }
+            if state.shot.follow == 1 && state.shot.finish == 0 {
+                before.append(position)
+                after.append(CGPoint(x: position.x + result.offset.dx, y: position.y + result.offset.dy))
+            }
+        }
+        func acceleration(_ points: [CGPoint]) -> Double {
+            var sum = 0.0
+            for i in 2..<points.count {
+                let a = points[i-2], b = points[i-1], c = points[i]
+                sum += hypot(c.x - 2*b.x + a.x, c.y - 2*b.y + a.y)
+            }
+            return sum
+        }
+        let ratio = acceleration(after) / max(0.0001, acceleration(before))
+        print("WALKER screen acceleration ratio", ratio)
+        XCTAssertLessThan(ratio, 0.8)
+    }
+
+    #if targetEnvironment(simulator) && DEBUG
+    // Use the local route library in simulator runs. No GPX files are bundled in the app.
+    @MainActor func testRouteLibraryTracking() async throws {
+        let library = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appending(path: "data/routes")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: library.path), "Requires local route fixtures")
+        for name in ["安徽—浙江/徽杭古道/徽杭古道－江南村至浙川村", "江西/武功山/武功山－石鼓寺往返金顶",
+                     "西藏/冈仁波齐/冈仁波齐－转山外圈", "香港/麦理浩径/麦理浩径－第02段"] {
+            try await checkRoute(library.appending(path: name + ".gpx"))
+        }
+        // A repeatable speed fixture with a brisk stretch and an easy stretch.
+        let file = URL.temporaryDirectory.appending(path: "Pace-\(UUID().uuidString).gpx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let samples = (0...100).map { i in
+            let lat = 22.406 + Double(i) * 0.00009
+            let lon = 114.371 + 0.00025 * sin(Double(i) * 0.1)
+            return #"<trkpt lat="\#(lat)" lon="\#(lon)"><ele>12</ele></trkpt>"#
+        }.joined()
+        let gpx = "<gpx version=\"1.1\" creator=\"test\"><trk><trkseg>" + samples + "</trkseg></trk></gpx>"
+        try gpx.write(to: file, atomically: true, encoding: .utf8)
+        try await checkRoute(file)
+    }
+
+    @MainActor private func checkRoute(_ file: URL) async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let slot = HikingDebugImport(root: root)
+        try await slot.replace(with: file)
+        let session = try XCTUnwrap(slot.session)
+        let record = try XCTUnwrap(session.records.first)
+        var samples = try session.store?.mapSamples(for: record.id) ?? []
+        if file.lastPathComponent.hasPrefix("Pace-") {
+            var time = 0.0
+            samples = [(0...100).map { i in
+                time += (21...30).contains(i) ? 5 : ((70...81).contains(i) ? 18 : 9)
+                return HikingMapSample(timestamp: time, altitude: 12)
+            }]
+        }
+        let path = try XCTUnwrap(HikingReplayPath(lines: session.segments(for: record), heights: samples.map { $0.map(\.altitude) }))
+        let photoURL = root.appending(path: "sample.jpg")
+        try XCTUnwrap(UIImage(named: "HikingHomeHero")?.jpegData(compressionQuality: 0.85)).write(to: photoURL)
+        let secondURL = root.appending(path: "dawn.jpg")
+        try XCTUnwrap(UIImage(named: "LoginDawn")?.jpegData(compressionQuality: 0.85)).write(to: secondURL)
+        func stop(_ fraction: Double, _ title: String, _ photo: URL? = nil) -> HikingReplayStop {
+            HikingReplayStop(coordinate: path.frame(at: fraction).coordinate, distance: path.length * fraction,
+                             photo: photo, symbol: photo == nil ? "flag.fill" : "photo", title: title)
+        }
+        let flags = [stop(0.19, "山间小径"), stop(0.61, "观景台")]
+        let photos = [stop(0.36, "", photoURL), stop(0.81, "", secondURL)]
+        let stops: [HikingReplayStop]
+        switch file.lastPathComponent.prefix(2) {
+        case "麦理": stops = flags + photos
+        case "徽杭": stops = photos
+        case "冈仁": stops = flags
+        default: stops = []
+        }
+        if file.lastPathComponent.hasPrefix("武功山") { verifyWalker(path, stops: stops) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        var finished = false
+        let cues = HikingRecapTimeline(path: path, stops: stops, samples: samples).moments
+        print("CUES", cues.map { $0.photo == nil ? $0.title : "photo" })
+        if file.lastPathComponent.hasPrefix("Pace-") {
+            XCTAssertTrue(cues.contains { $0.symbol == "hare.fill" })
+            XCTAssertTrue(cues.contains { $0.symbol == "tortoise.fill" })
+        }
+        let view = HikingReplayView(path: path, record: record, stops: stops, samples: samples, onFinish: { finished = true })
+        let host = UIHostingController(rootView: view.environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        func find(_ v: UIView) -> MKMapView? {
+            if let map = v as? MKMapView { return map }
+            for child in v.subviews { if let map = find(child) { return map } }
+            return nil
+        }
+        print("TRACK START", file.lastPathComponent, Date().timeIntervalSince1970, path.length)
+        try await Task.sleep(for: .milliseconds(350))
+        let map = try XCTUnwrap(find(host.view))
+        let ink = try XCTUnwrap(map.subviews.compactMap { $0 as? ReplayRouteInk }.first)
+        let walker = try XCTUnwrap(map.subviews.flatMap(\.subviews).first { $0 is HikingReplayWalker })
+        let pins = try XCTUnwrap(map.subviews.first { $0.accessibilityIdentifier == "completed.foregroundPins" })
+        XCTAssertGreaterThan(try XCTUnwrap(map.subviews.firstIndex(of: pins)), try XCTUnwrap(map.subviews.firstIndex(of: ink)))
+        var sawPin = false, sawPhoto = false, sawSign = false
+        var previous = 0.0, minWidth = Double.infinity, maxOffset = 0.0
+        let full = map.convert(map.bounds, to: window)
+        XCTAssertEqual(full.minY, window.bounds.minY, accuracy: 1)
+        XCTAssertEqual(full.maxY, window.bounds.maxY, accuracy: 1)
+        for _ in 0..<270 {
+            try await Task.sleep(for: .milliseconds(100))
+            if finished { break }
+            sawPin = sawPin || pins.subviews.contains { !$0.isHidden && $0.accessibilityIdentifier == "completed.routePin" }
+            sawPhoto = sawPhoto || pins.subviews.contains { !$0.isHidden && $0.accessibilityIdentifier == "completed.photoPin" }
+            if let sign = map.subviews.first(where: { $0.accessibilityIdentifier == "completed.replayMoment" }), sign.alpha > 0.8 {
+                sawSign = true
+                XCTAssertLessThan(sign.frame.maxY, try XCTUnwrap(walker.superview).center.y)
+            }
+            XCTAssertGreaterThanOrEqual(ink.progress, previous)
+            previous = ink.progress
+            minWidth = min(minWidth, map.visibleMapRect.width)
+            if (0.18...0.90).contains(ink.progress) {
+                let feet = try XCTUnwrap(walker.superview).center
+                maxOffset = max(maxOffset, abs(feet.x / map.bounds.width - 0.5))
+                XCTAssertTrue(map.bounds.insetBy(dx: 32, dy: 84).contains(feet))
+            }
+        }
+        print("TRACK END", file.lastPathComponent, Date().timeIntervalSince1970, map.visibleMapRect.width / minWidth, maxOffset)
+        XCTAssertTrue(finished)
+        XCTAssertTrue(sawPin)
+        if stops.contains(where: { $0.photo != nil }) { XCTAssertTrue(sawPhoto) }
+        if stops.isEmpty || stops.contains(where: { $0.photo == nil }) { XCTAssertTrue(sawSign) }
+        XCTAssertLessThan(maxOffset, 0.25)
+        XCTAssertEqual(ink.progress, 1, accuracy: 0.001)
+        XCTAssertGreaterThan(map.visibleMapRect.width, minWidth * 2)
+        XCTAssertTrue(map.visibleMapRect.contains(ink.extent))
+    }
+    #endif
+}
+
+extension HikingReplayTests {
+    func testCrewTimelineGapsAndPartialFinish() throws {
+        let data = [[0.0,0,0,0,0],[10,0,0.0001,0,0],[20,0,0.0001,0,0],
+                    [40,0,0.0003,0,0],[240,0,0.0008,0,1],[260,0,0.0009,0,1]]
+        let one = try XCTUnwrap(CrewTrack(item: .init(id: UUID(), name: "A", look: TrailLook(),
+                                                      version: 1, finished: false, points: data, markers: [])))
+        XCTAssertFalse(one.state(at: -1).visible)
+        XCTAssertEqual(one.state(at: 15).speed, 0)
+        XCTAssertFalse(one.state(at: 120).visible)
+        XCTAssertFalse(one.state(at: 261).visible)
+        XCTAssertEqual(one.state(at: 260).progress, 1, accuracy: 0.0001)
+        let story = CrewTimeline(tracks: [one])
+        XCTAssertEqual(story.span, 60)
+        XCTAssertEqual(story.frame(story.walk / 2).time, 30, accuracy: 0.001)
+    }
+
+    @MainActor func testCrewMapAndSharedClock() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "crew.jpg")
+        try XCTUnwrap(UIImage(named: "HikingHomeHero")?.jpegData(compressionQuality: 0.8)).write(to: url)
+        let base = URL(string: "https://example.invalid")!
+        let token = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base, keychainService: UUID().uuidString)
+        let backend = HikingOSSBackend(baseURL: base, accountID: 7, tokens: token)
+        let sync = try XCTUnwrap(CrewReplaySync(id: UUID().uuidString, api: backend, root: root))
+        let photo = UUID()
+        var tracks = [CrewTrack]()
+        for (n,name) in ["我","阿远","小满","白露"].enumerated() {
+            var points = [[Double]]()
+            for i in 0...120 {
+                let t = Double(i) / 120
+                let phase = t + [0,0.005,0.086,-0.09][n] * sin(t * .pi)
+                let lat = 22.407 + 0.009 * phase
+                var lon = 114.36 + 0.001 * sin(phase * 8)
+                if n == 3 { lon -= 0.001 * max(0,sin(phase * 5)) }
+                points.append([1000 + Double(i)*8,lat,lon,60+phase*140,0])
+            }
+            let row = points[50]
+            let marker = CrewMarker(title: "山海之间", time: row[0], lat: row[1], lon: row[2], photos: [photo], group: false)
+            let item = CrewPage.Item(id: n == 0 ? sync.id : UUID(), name: name, look: TrailLook.presets[n],
+                                     version: 1, finished: true, points: points, markers: n == 0 ? [marker] : [])
+            tracks.append(try XCTUnwrap(CrewTrack(item: item)))
+        }
+        let story = CrewTimeline(tracks: tracks)
+        let beat = try XCTUnwrap(story.beats.first)
+        XCTAssertEqual(story.frame(beat.at + 1).time, story.frame(beat.at + 2).time, accuracy: 0.001)
+        XCTAssertGreaterThan(tracks[2].state(at: 1480).progress, tracks[3].state(at: 1480).progress)
+        var ended = false
+        let view = CrewReplayView(story: story, sync: sync, localPhotos: [photo:url], safe: .init(top: 55,leading: 0,bottom: 32,trailing: 0)) { ended = true }
+        let host = UIHostingController(rootView: view.environment(\.scenePhase,.active).ignoresSafeArea())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        func find(_ view: UIView) -> CrewCanvas? {
+            if let map = view as? CrewCanvas { return map }
+            return view.subviews.compactMap(find).first
+        }
+        for i in 1...25 {
+            try await Task.sleep(for: .seconds(1))
+            if [4,9,14,22].contains(i) {
+                let map = try XCTUnwrap(find(host.view))
+                XCTAssertEqual(map.subviews.compactMap { $0 as? ReplayRouteInk }.count, 4)
+                XCTAssertEqual(map.subviews.compactMap { $0 as? HikingReplayWalker }.count, 4)
+                let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "Crew-\(i)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            if ended { break }
+        }
+        XCTAssertTrue(ended)
+    }
+}
+
+extension HikingReplayTests {
+    @MainActor func testDenseCrewKeepsSixActorsAndSixBeats() throws {
+        let tracks = try (0..<20).map { index -> CrewTrack in
+            let lon = 114.0 + Double(index % 2) * 0.003
+            let rows = (0...30).map { i -> [Double] in
+                [100.0 + Double(i)*5,22 + Double(i)*0.00005,lon,10,0]
+            }
+            let mark = CrewMarker(title: "pin", time: 104 + Double(index)*7, lat: 22, lon: lon,
+                                  photos: index == 18 ? [UUID()] : [], group: false)
+            return try XCTUnwrap(CrewTrack(item: .init(id: UUID(), name: "Test", look: TrailLook.presets[index % 4],
+                                                        version: 1, finished: true, points: rows, markers: [mark])))
+        }
+        let story = CrewTimeline(tracks: tracks)
+        XCTAssertLessThanOrEqual(story.beats.count,6)
+        XCTAssertTrue(story.beats.contains { $0.owner == tracks[18].id })
+        let canvas = CrewCanvas(story)
+        canvas.frame = CGRect(x: 0,y: 0,width: 390,height: 844)
+        canvas.layoutIfNeeded()
+        canvas.render(1,focus: nil)
+        XCTAssertLessThanOrEqual(canvas.subviews.compactMap { $0 as? HikingReplayWalker }.count,6)
+        for i in 1...20 { canvas.render(1 + Double(i)/20,focus: tracks[18].id) }
+        XCTAssertTrue(canvas.visibleMapRect.contains(MKMapPoint(tracks[18].path.frame(at: 0.07).coordinate)))
     }
 }

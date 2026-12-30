@@ -29,7 +29,12 @@ nonisolated struct LiveUpdate: Encodable, Sendable {
         let route: String
         let reference: UUID?
     }
-    let session: UUID
+    let session: UUID?
+    var teamSession: UUID?
+    enum CodingKeys: String, CodingKey {
+        case session, markers, track, summary, receipt
+        case teamSession = "team_session"
+    }
     let markers: Blob
     let track: Blob?
     var summary: Stats?
@@ -40,6 +45,19 @@ nonisolated struct LiveUpdate: Encodable, Sendable {
 final class HikingBroadcast {
     var context: HikingOSSContext?
     private(set) var isPublic = false
+    private(set) var isTeam = false
+
+    nonisolated struct Audience: Equatable, Sendable {
+        let avatar: UUID?
+        let team: UUID?
+    }
+
+    private func audience(_ recording: HikingRecordingSession) -> Audience {
+        let live = recording.liveInteraction
+        let mine = live.sharing.mine
+        let avatar = isPublic ? mine.flatMap { $0.expiresAt > Date() ? UUID(uuidString: $0.id) : nil } : nil
+        return Audience(avatar: avatar, team: isTeam && live.team.mapLocationReady ? live.team.sessionID : nil)
+    }
     var interval = 60
     private(set) var delayed = false
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -50,24 +68,67 @@ final class HikingBroadcast {
     @ObservationIgnored private var confirmed: (count: Int, track: LiveUpdate.Blob)?
     @ObservationIgnored private var transfer = HikingOSSFiles.makeTransferSession()
 
-    func start(_ recording: HikingRecordingSession) throws {
+    // Persist opt-outs per draft and plan, including reconnects and app restarts.
+    // A new hike gets the default again. Never grant public publication here.
+    private func preferenceKey(_ recording: HikingRecordingSession) -> String? {
+        recording.liveRecordID.map { "hike.teamDetailsDisabled." + $0 }
+    }
+
+    func clearTeamPreference(_ recording: HikingRecordingSession) {
+        if let key = preferenceKey(recording) { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    func restoreTeamSharing(_ recording: HikingRecordingSession) {
+        guard recording.liveInteraction.team.sharing, let plan = recording.liveInteraction.team.team?.id,
+              let key = preferenceKey(recording), !recording.usingTestTrack,
+              UserDefaults.standard.stringArray(forKey: key)?.contains(plan) != true else { return }
+        do { try setTeamSharing(true, recording: recording) }
+        catch {
+            stopTeam(recording)
+            recording.liveInteraction.team.notice = L10n.ui("无法更新共享设置，请检查登录状态和本地存储")
+        }
+    }
+
+    func setTeamSharing(_ enabled: Bool, recording: HikingRecordingSession) throws {
+        guard let plan = recording.liveInteraction.team.team?.id, let key = preferenceKey(recording),
+              recording.liveInteraction.team.sharing else { throw HikingOSSFileError.unavailable }
+        var disabled = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        if enabled {
+            if context != nil {
+                try start(recording, teamOnly: true)
+            } else {
+                // Position may connect before the recording owner finishes binding.
+                // No file transfer runs until the owner and draft are validated.
+                isTeam = true
+            }
+            disabled.remove(plan)
+        } else {
+            disabled.insert(plan)
+            stopTeam(recording)
+        }
+        if disabled.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
+        else { UserDefaults.standard.set(Array(disabled), forKey: key) }
+    }
+
+    func start(_ recording: HikingRecordingSession, teamOnly: Bool = false) throws {
+        if teamOnly && !recording.liveInteraction.team.sharing { throw HikingOSSFileError.unavailable }
         guard let context, let store = recording.store, let id = recording.liveRecordID,
               let activity = UUID(uuidString: id), try context.sourceAccount() == context.accountID,
               recording.canShowActiveActivity else { throw HikingOSSFileError.accountChanged }
-        try store.authorizeLiveActivity(id, owner: context.accountID)
+        try store.authorizeLiveActivity(id, owner: context.accountID, publish: !teamOnly)
         active = activity
-        isPublic = true
+        if teamOnly { isTeam = true } else { isPublic = true }
         recording.livePhotoDidSave?()
         wake()
         // SwiftUI cancels map tasks while a profile or detail page is on top.
         guard ticker == nil else { return }
         ticker = Task { [weak self, weak recording] in
-            var lease: String?
+            var lease: Audience?
             while !Task.isCancelled {
-                if let self, let recording, self.isPublic {
-                    let current = recording.liveInteraction.sharing.mine?.id
+                if let self, let recording, self.isPublic || self.isTeam {
+                    let current = self.audience(recording)
                     if current != lease { lease = current; self.wake() }
-                    if current != nil { self.tick(recording) }
+                    if current.avatar != nil || current.team != nil { self.tick(recording) }
                 } else { return }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -79,25 +140,49 @@ final class HikingBroadcast {
             throw HikingOSSFileError.unavailable
         }
         try store.execute("DELETE FROM hike_publication_consent WHERE hike=? AND revision=1", [.text(id)])
-        stop()
+        isPublic = false
+        revoke(scope: "avatar")
         recording.livePhotoDidSave?()
         let sharing = recording.liveInteraction.sharing
         if sharing.request != nil { sharing.stop(); sharing.start() }
     }
 
+    func stopTeam(_ recording: HikingRecordingSession) {
+        guard isTeam else { return }
+        if recording.recordingCrew?.active == true { recording.recordingCrew?.finish() }
+        isTeam = false
+        revoke(scope: "team")
+        recording.livePhotoDidSave?()
+    }
+
     func stop() {
-        ticker?.cancel()
-        ticker = nil
-        confirmed = nil
+        isTeam = false
         isPublic = false
-        delayed = false
+        revoke(scope: "all")
+    }
+
+    private func revoke(scope: String) {
         guard let id = active else { return }
-        active = nil
+        if isTeam || isPublic {
+            wake()
+        } else {
+            ticker?.cancel()
+            ticker = nil
+            confirmed = nil
+            delayed = false
+            active = nil
+        }
         let previous = queue
         let api = context?.api
         queue = Task {
             await previous?.value
-            try? await api?.endLive(id)
+            for delay in [0, 2, 5] {
+                do {
+                    if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                    try await api?.endLive(id, scope: scope)
+                    return
+                } catch { if Task.isCancelled { return } }
+            }
         }
     }
 
@@ -105,9 +190,11 @@ final class HikingBroadcast {
 
     // One writer per device. A trigger during a PUT only schedules the newest state.
     func tick(_ recording: HikingRecordingSession) {
+        let targets = audience(recording)
         guard !sending, next <= Date(), let activity = active, let context,
-              let mine = recording.liveInteraction.sharing.mine, mine.expiresAt > Date(),
-              let session = UUID(uuidString: mine.id) else { return }
+              targets.avatar != nil || targets.team != nil else { return }
+        if targets.team != nil, let sync = recording.recordingCrew, sync.active,
+           sync.grant?.plan == recording.liveInteraction.team.team?.id { sync.upload() }
         sending = true
         next = Date().addingTimeInterval(Double(interval))
         let previous = queue
@@ -116,7 +203,7 @@ final class HikingBroadcast {
             defer { sending = false }
             guard let recording else { return }
             do {
-                try await publish(recording, activity: activity, session: session, context: context)
+                try await publish(recording, activity: activity, targets: targets, context: context)
                 delayed = false
             } catch {
                 delayed = active == activity
@@ -132,11 +219,11 @@ final class HikingBroadcast {
     }
     private struct Done: Decodable { let ok: Bool }
 
-    private func publish(_ recording: HikingRecordingSession, activity: UUID, session: UUID,
+    private func publish(_ recording: HikingRecordingSession, activity: UUID, targets: Audience,
                          context: HikingOSSContext) async throws {
         func validate() throws {
             guard active == activity, recording.canShowActiveActivity,
-                  recording.liveInteraction.sharing.mine?.id.lowercased() == session.uuidString.lowercased(),
+                  audience(recording) == targets,
                   try context.sourceAccount() == context.accountID else { throw CancellationError() }
         }
         try validate()
@@ -160,7 +247,7 @@ final class HikingBroadcast {
         let count = recording.pointCount
         let cached = confirmed?.count == count ? confirmed?.track : nil
         var body = try await Self.prepare(folder, root: store.directory, activity: activity, id: id,
-                                          session: session, markers: markers, hasTrack: count > 0, cached: cached)
+                                          targets: targets, markers: markers, hasTrack: count > 0, cached: cached)
         try validate()
         let grant: Grant = try await context.api.livePost(activity, body: body)
         if cached != nil, grant.grants["track"] != nil {
@@ -189,7 +276,7 @@ final class HikingBroadcast {
     }
 
     @concurrent private static func prepare(_ folder: URL, root: URL, activity: UUID, id: String,
-                                           session: UUID, markers: [LiveMarker], hasTrack: Bool,
+                                           targets: Audience, markers: [LiveMarker], hasTrack: Bool,
                                            cached: LiveUpdate.Blob?) async throws -> LiveUpdate {
         let markerFile = folder.appending(path: "markers")
         let encoder = JSONEncoder()
@@ -199,6 +286,6 @@ final class HikingBroadcast {
         if hasTrack && cached == nil {
             try HikingTrackStore.exportTrack(directory: root, activityID: activity, recordID: id, to: track)
         }
-        return try LiveUpdate(session: session, markers: .init(markerFile), track: cached ?? (hasTrack ? .init(track) : nil))
+        return try LiveUpdate(session: targets.avatar, teamSession: targets.team, markers: .init(markerFile), track: cached ?? (hasTrack ? .init(track) : nil))
     }
 }

@@ -105,7 +105,8 @@ def attach(message, body):
         pin = body["pin"]
         if not room.plan_id or not settings.IM_PIN_KEY:
             fail("PIN_DISABLED", 403)
-        route = room.plan.route_version
+        from .team_routes import public_version
+        route = public_version(room.plan)
         if not route or str(route.uuid) != pin["route_version_id"].lower():
             fail("ITINERARY_CHANGED", 409)
         if (

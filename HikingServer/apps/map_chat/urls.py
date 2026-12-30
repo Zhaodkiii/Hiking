@@ -340,7 +340,8 @@ class Endpoint(APIView):
             fail("AUTH_REQUIRED", 401)
         if not formal_account(request.user):
             fail("FORMAL_ACCOUNT_REQUIRED", 403)
-        if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
+        limit_bytes = 2 * 1024 * 1024 if op == "trailChange" else 65536
+        if int(request.META.get("CONTENT_LENGTH") or 0) > limit_bytes:
             fail("PAYLOAD_TOO_LARGE", 413)
         if op in (personal.OPS | collaboration.OPS) or op in {
             "clientDiagnostics",

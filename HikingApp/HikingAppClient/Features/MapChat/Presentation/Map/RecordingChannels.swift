@@ -75,7 +75,8 @@ struct RecordingTeamHost: ViewModifier {
                 if sharing { live.takeoverTeam = nil }
             }
             .onChange(of: live.team.team?.routeVersionId) { old, new in
-                live.routeNotice = new != nil && new != recording.mapReferenceID && old != new &&
+                let reference = new.map { live.team.team?.teamOnly == true ? "team-" + $0 : $0 }
+                live.routeNotice = new != nil && reference != recording.mapReferenceID && old != new &&
                     live.team.team?.isLeader == false && !live.explicitlyOff
             }
             .onChange(of: live.team.notice) { _, notice in
@@ -181,18 +182,18 @@ struct RecordingChannelButtons: View {
             .accessibilityIdentifier("recording.channel.placeMenu")
             Button { live.select(.team, runtime: runtime) } label: {
                 icon(live.teamOnMap ? "person.2.fill" : "person.2", room: live.team.team?.roomId,
-                     sharing: live.team.sharing, updates: !live.explicitlyOff &&
+                     sharing: live.team.sharing, pending: !live.team.mapLocationReady || live.team.offline, updates: !live.explicitlyOff &&
                         (live.team.team?.requests.isEmpty == false || live.hasUpdate))
             }
             .accessibilityLabel(L10n.ui("队伍"))
-            .accessibilityValue(live.team.team?.title ?? L10n.ui("未选择队伍"))
+            .accessibilityValue((live.team.team?.title ?? L10n.ui("未选择队伍")) + " · " + live.team.positionStatus)
             .accessibilityIdentifier("recording.channel.teamMenu")
         }
         .buttonStyle(.plain)
         .disabled(live.entering)
     }
 
-    private func icon(_ symbol: String, room: String?, sharing: Bool, updates: Bool = false) -> some View {
+    private func icon(_ symbol: String, room: String?, sharing: Bool, pending: Bool = false, updates: Bool = false) -> some View {
         let unread = room != live.roomID && runtime.threads.contains { $0.id == room && $0.unread > 0 }
         return Image(systemName: symbol)
             .font(.title3.weight(.medium))
@@ -204,8 +205,8 @@ struct RecordingChannelButtons: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if sharing {
-                    Image(systemName: "location.fill").font(.caption2).foregroundStyle(.white)
-                        .padding(3).background(Color.outingGreen, in: Circle())
+                    Image(systemName: pending ? "clock.fill" : "location.fill").font(.caption2).foregroundStyle(.white)
+                        .padding(3).background(pending ? Color.orange : Color.outingGreen, in: Circle())
                         .accessibilityLabel(L10n.ui("位置共享已开"))
                 }
             }

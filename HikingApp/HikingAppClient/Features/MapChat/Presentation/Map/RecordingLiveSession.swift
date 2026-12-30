@@ -95,7 +95,12 @@ final class RecordingLiveSession {
         guard recording.canResume, let current = team.team, current.routeVersionId == id else {
             throw ChatFailure.stale
         }
-        let route = try await TrailTeamSession.verifiedRoute(id, destinationID: current.destinationId, api: api)
+        let route: HikingPublishedRoute
+        if current.teamOnly == true {
+            route = try await team.privateRoute(id, planID: current.id)
+        } else {
+            route = try await TrailTeamSession.verifiedRoute(id, api: api)
+        }
         // Recheck after the download. Never overwrite a newer recommendation
         // or the user's previous reference with a late result.
         guard recording.canResume, team.team?.id == current.id,
@@ -573,7 +578,11 @@ final class RecordingLiveSession {
     }
 
     var people: [LivePerson] {
-        guard !explicitlyOff, let fix = RecordingPeopleQuery.validFix(discoveryFix) else { return [] }
+        guard !explicitlyOff else { return [] }
+        // A team subscription is independent of the viewer's GPS, their own
+        // sharing switch and the area search. Only public people need a fix.
+        let teammates = team.mapPeople
+        guard let fix = RecordingPeopleQuery.validFix(discoveryFix) else { return teammates }
         var result = recordingPlacePeople
         if peopleQuery == RecordingPeopleQuery(fix: fix) {
             // The current place already has a real-time feed. Never replace newer positions
@@ -588,10 +597,14 @@ final class RecordingLiveSession {
         }
         // A public share and a private teammate share use different session IDs.
         // Only the server can link their room-scoped author IDs for fellow members.
-        let publicMembers = Set(result.compactMap { $0.team?.memberId })
-        result += team.mapPeople.filter {
-            !publicMembers.contains($0.author.id) && RecordingPeopleQuery.contains($0.coordinate, from: fix)
+        var privatePins = Dictionary(teammates.map { ($0.author.id, $0) },
+                                     uniquingKeysWith: { $0.sampledAt >= $1.sampledAt ? $0 : $1 })
+        for index in result.indices {
+            guard let link = result[index].team, link.roomId == team.team?.roomId,
+                  let id = link.memberId, let teammate = privatePins.removeValue(forKey: id) else { continue }
+            result[index].teamSessionID = teammate.id
         }
+        result.append(contentsOf: privatePins.values)
         return result
     }
 

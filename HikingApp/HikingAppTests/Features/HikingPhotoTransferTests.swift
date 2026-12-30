@@ -191,6 +191,29 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         XCTAssertTrue(point.photoURLs.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
     }
 
+    @MainActor func testTeamConsentOnlyIncludesTheOpenDraftAndDoesNotPublish() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try HikingTrackStore(directory: root)
+        store.setCloudVisibility(owner: 11)
+        var header = HikingTrackHeader(activity: "徒步")
+        try store.save(header)
+        try store.authorizeLiveActivity(header.id, owner: 11, publish: false)
+        let marker = try store.addWaypoint(to: header.id, title: "山顶", note: "集合", symbol: "camera",
+            location: CLLocation(latitude: 31.8, longitude: 117.1), photo: photo())
+        func pending(_ draft: String?) throws -> [String] {
+            try store.photoTransfers(owner: 11, pendingOnly: true, runnable: true, consentOnly: true,
+                                     teamDraft: draft).map { $0.id.uuidString }
+        }
+        XCTAssertEqual(try pending(header.id), [marker.id])
+        XCTAssertTrue(try pending(nil).isEmpty)
+        XCTAssertTrue(try pending(UUID().uuidString).isEmpty)
+        header.endedAt = Date()
+        try store.save(header)
+        XCTAssertTrue(try pending(header.id).isEmpty)
+        XCTAssertTrue(try store.publicationSyncIDs(owner: 11).isEmpty)
+    }
+
     @MainActor func testCapturePersistsWhileRecordingAndSnapshotReusesConfirmedPhoto() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

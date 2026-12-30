@@ -205,6 +205,14 @@ def seed(directory, port, as_leader, recruiting=False):
     leases = {}
     for group in groups:
         update_positions(*group, leases)
+    # One private teammate shares stats and the reference route. The other
+    # grants position only. This local fixture never contacts object storage.
+    from hiking_records.models import HikingActivity
+    HikingActivity.objects.create(
+        uuid=uuid4(), owner=b, live_team_session=leases[b]["session_id"], live_at=now(),
+        live_summary={"stats": dict(status="recording", distance=2450, seconds=2847, ascent=178,
+            altitude=1328, route=v.title, reference=str(v.uuid), count=0, photos=[])},
+    )
     items = post(a, "avatar-shares/nearby/", dict(lat=27.45, lon=114.14), "get")["items"]
     if not any(item["avatar"]["team"]["plan_id"] == str(nearby.uuid) for item in items):
         raise RuntimeError("Nearby discovery fixture is unavailable")
@@ -213,6 +221,7 @@ def seed(directory, port, as_leader, recruiting=False):
         nearby_account=guide.pk,
         account=a.pk,
         peer_account=b.pk,
+        teammate_session=leases[b]["session_id"],
         plan=str(team.uuid),
         room=str(room.uuid),
         destination=str(d.uuid),

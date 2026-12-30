@@ -157,7 +157,7 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
     @MainActor private func exerciseSharing(conflict: Bool) async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let manager = FixSource()
-        let record = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        let record = HikingRecordingSession(locationManager: manager, storeDirectory: directory, initialOwner: 1)
         record.start()
         let time = Date().ISO8601Format()
         let teamRoom = ChatRoom(roomId: "r", title: "小队", type: "team",
@@ -195,6 +195,10 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
             throw URLError(.notConnectedToInternet)
         }
         let live = record.liveInteraction
+        let api = client.destinationAPI
+        let backend = HikingOSSBackend(baseURL: api.baseURL, accountID: 1, tokens: api.tokens)
+        record.broadcast.context = HikingOSSContext(accountID: 1,
+            files: HikingOSSFiles(api: backend, sourceAccount: { 1 }), api: backend, sourceAccount: { 1 })
         live.bindChannelMemory(recording: record, account: 1)
         try await live.enterTeam("p", runtime: client)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -241,11 +245,24 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
             XCTAssertEqual(drawer.view.bounds.height, height, accuracy: 1)
             XCTAssertTrue(live.team.sharing)
             XCTAssertEqual(starts, 3)
+            XCTAssertTrue(record.broadcast.isTeam)
             return
         }
         for _ in 0..<150 where !live.team.sharing { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(live.team.sharing)
         XCTAssertTrue(requestsVisibility)
+        XCTAssertTrue(record.broadcast.isTeam)
+        XCTAssertFalse(record.broadcast.isPublic)
+        let store = try XCTUnwrap(record.store)
+        XCTAssertTrue(try store.publicationSyncIDs(owner: 1).isEmpty)
+        try record.broadcast.setTeamSharing(false, recording: record)
+        XCTAssertTrue(live.team.sharing)
+        XCTAssertFalse(record.broadcast.isTeam)
+        record.broadcast.restoreTeamSharing(record)
+        XCTAssertFalse(record.broadcast.isTeam, "A reconnect must respect a manual opt-out")
+        try record.broadcast.setTeamSharing(true, recording: record)
+        XCTAssertTrue(record.broadcast.isTeam)
+        XCTAssertFalse(record.broadcast.isPublic)
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(uploads, 0)
 
@@ -260,6 +277,7 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         XCTAssertTrue(live.team.mapLocationReady)
 
         live.team.stopSharing()
+        XCTAssertFalse(record.broadcast.isTeam)
         phase.value = .active
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(starts, 1, "Foreground entry must respect a manually disabled share")
@@ -391,9 +409,9 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
                           sampledAt: now.addingTimeInterval(-age).ISO8601Format(),
                           expiresAt: now.addingTimeInterval(180).ISO8601Format(), accuracyM: accuracy)
         }
-        let items = [point("me", 1), point("old", 120), point("bad", 4, 101),
+        let items = [point("me", 1), point("old", 300), point("delayed", 150), point("bad", 4, 101),
                      point("future", -15), point("b", 119), point("c", 0)]
-        XCTAssertEqual(TrailTeamSession.fresh(items, at: now, excluding: "me").map(\.id), ["b", "c"])
+        XCTAssertEqual(TrailTeamSession.fresh(items, at: now, excluding: "me").map(\.id), ["delayed", "b", "c"])
     }
 
     @MainActor func testRouteChangeDoesNotAcknowledgeWrongVersion() async throws {
@@ -566,11 +584,12 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         live.selection.show(live.people)
         live.showingPeople = true
         XCTAssertTrue(live.showingPeople)
+        XCTAssertEqual(live.people.first?.teamSessionID, "private-b")
         live.updateDiscoveryFix(fix(32))
         XCTAssertFalse(live.showingPeople)
-        XCTAssertTrue(live.people.isEmpty)
+        XCTAssertEqual(live.people.map(\.id), ["private-b"])
         live.updateDiscoveryFix(nil)
-        XCTAssertTrue(live.people.isEmpty)
+        XCTAssertEqual(live.people.map(\.id), ["private-b"])
         live.closeMapInteraction()
         live.updateDiscoveryFix(here)
         XCTAssertTrue(live.people.isEmpty)
@@ -610,17 +629,44 @@ extension TrailTeamSessionTests {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let route = try decoder.decode(HikingPublishedRoute.self, from: Data(json.utf8))
-        try await TrailTeamSession.validateRoute(route, versionID: version, destinationID: destination)
+        try await TrailTeamSession.validateRoute(route, versionID: version)
         var preview = route
         preview.geometryObject = .init(size: 432, sha256: String(repeating: "a", count: 64))
         var missing = route
         missing.geometry = nil
-        for (item, requested, place) in [(preview, version, destination), (missing, version, destination),
-                                         (route, UUID().uuidString, destination), (route, version, UUID().uuidString)] {
+        for (item, requested) in [(preview, version), (missing, version), (route, UUID().uuidString)] {
             do {
-                try await TrailTeamSession.validateRoute(item, versionID: requested, destinationID: place)
+                try await TrailTeamSession.validateRoute(item, versionID: requested)
                 XCTFail("accepted an invalid recommendation")
             } catch is TrackStoreError {}
         }
+    }
+}
+
+extension TrailTeamSessionTests {
+    @MainActor func testPrivateUploadOnlyIncludesNavigationFields() async throws {
+        let json = """
+        {"id":"local-gpx-X","version_id":"local-gpx-X","version_no":1,"team_only":true,
+         "title":"我的环线","description":"private note","distance_m":950,"coverage":"complete","difficulty":"",
+         "waypoints":[{"id":"\(UUID())","name":"山顶","lon":117,"lat":31,"category":"other","photos":[],"description":"private note"}],
+         "geometry":{"type":"MultiLineString","coordinates":[[[117,31],[117.01,31],[117,31]]]}}
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var route = try decoder.decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        let command = TrailTeamAction(action: "publish", privateRoute: try TeamRouteUpload(route), routeRevision: 1)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let body = String(decoding: try encoder.encode(command), as: UTF8.self)
+        XCTAssertTrue(body.contains("private_route"))
+        XCTAssertTrue(body.contains("山顶"))
+        for key in ["private note", "local-gpx", "team_photos", "route_version_id"] {
+            XCTAssertFalse(body.contains(key))
+        }
+        route.teamOnly = false
+        XCTAssertThrowsError(try TeamRouteUpload(route))
+        route.teamOnly = true
+        route.geometry = nil
+        XCTAssertThrowsError(try TeamRouteUpload(route))
     }
 }

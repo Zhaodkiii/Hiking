@@ -76,6 +76,97 @@ class DiscoveryTests(Base, TestCase):
         self.assertEqual(self.call(NEAR)["items"], [dict(room_id=str(self.room.uuid), avatar=items[0])])
         return items[0]
 
+    def add_teammate(self):
+        self.login(self.b)
+        self.call(ROOT + "join/", dict(code=self.team["code"], action="apply"))
+        self.login(self.a)
+        req = self.call(self.detail)["requests"][0]
+        self.call(self.detail, dict(action="approve", target_id=req["id"]))
+
+    def test_locations_in_both_directions_without_public_sharing(self):
+        self.add_teammate()
+        positions = f"teams/{self.pid}/positions/"
+        first = self.share()
+        self.login(self.b)
+        self.assertEqual([p["session_id"] for p in self.call(positions)["items"]], [first.split("/")[-2]])
+        second = self.share()
+        self.login(self.a)
+        self.assertIn(second.split("/")[-2], [p["session_id"] for p in self.call(positions)["items"]])
+        self.call(first, method="delete")
+        self.login(self.b)
+        self.assertNotIn(first.split("/")[-2], [p["session_id"] for p in self.call(positions)["items"]])
+        self.login(self.c)
+        self.call(positions, status=403)
+
+    @patch("hiking_records.live.bucket_for_upload")
+    def test_team_live_scope_and_revocation(self, bucket):
+        bucket.return_value.sign_url.return_value = "https://oss.example/file"
+        self.add_teammate()
+        team_url = self.share()
+        sid = team_url.split("/")[-2]
+        avatar = self.publish().split("/")[-2]
+        activity_id = uid()
+        write = f"/api/v1/hiking/activities/{activity_id}/live/"
+        read = f"/api/v1/hiking/live/{sid}/"
+        public = f"/api/v1/hiking/live/{avatar}/"
+        def get(path):
+            return self.api.get(path).json()["data"]
+        blob = dict(size=14, sha="a"*64, md5="eHh4eHh4eHh4eHh4eHh4eA==")
+        body = dict(team_session=sid, markers=blob, track=blob)
+        stats = dict(status="recording", distance=56, seconds=100, ascent=12, altitude=20,
+                     count=1, route="金顶", reference=uid(), photos=[uid()])
+        self.login(self.b)
+        self.assertFalse(get(read)["available"])
+        self.assertEqual(self.api.post(write, body, format="json").status_code, 403)
+        self.login(self.a)
+        self.assertEqual(self.api.post(write, dict(body, session=sid), format="json").status_code, 403)
+        def publish():
+            grant = self.api.post(write, body, format="json")
+            self.assertEqual(grant.status_code, 200, grant.content)
+            commit = dict(body, summary=stats, receipt=grant.json()["data"]["receipt"])
+            self.assertEqual(self.api.post(write, commit, format="json").status_code, 200)
+            return commit
+        publish()
+        from hiking_records.test_activity_api import ready_photo
+        photo = ready_photo(self.a, activity_id)
+        stats["photos"] = [str(photo.file_uuid)]
+        committed = publish()
+        photo_path = read + "photos/" + str(photo.file_uuid) + "/"
+        self.assertEqual(self.api.post(write, dict(committed, session=avatar), format="json").status_code, 400)
+        self.login(self.b)
+        info = get(read)
+        with patch("hiking_records.live.sign_get", return_value="https://oss.example/preview"):
+            self.assertEqual(get(photo_path)["url"], "https://oss.example/preview")
+        self.assertEqual(info["summary"], dict(stats, photos=1))
+        self.assertEqual(info["markers"]["sha"], blob["sha"])
+        self.assertEqual(info["track"]["size"], 14)
+        self.assertFalse(get(public)["available"])
+        self.login(self.c)
+        self.assertFalse(get(read)["available"])
+        self.assertEqual(self.api.get(photo_path).status_code, 404)
+        self.login(self.a)
+        body["session"] = avatar
+        publish()
+        self.login(self.b)
+        self.assertTrue(get(public)["available"] and get(read)["available"])
+        self.login(self.a)
+        self.api.delete(write + "?scope=team")
+        self.login(self.b)
+        self.assertTrue(get(public)["available"])
+        self.assertFalse(get(read)["available"])
+        self.login(self.a)
+        publish()
+        self.api.delete(write + "?scope=avatar")
+        self.login(self.b)
+        self.assertFalse(get(public)["available"])
+        self.assertTrue(get(read)["available"])
+        self.call(self.detail, dict(action="leave"))
+        self.assertFalse(get(read)["available"])
+        self.assertEqual(self.api.get(photo_path).status_code, 404)
+        self.login(self.a)
+        self.call(team_url, method="delete")
+        self.assertEqual(self.api.post(write, body, format="json").status_code, 403)
+
     def test_team_location_is_never_a_public_person(self):
         self.share()
         self.call(self.detail, self.show)
@@ -237,7 +328,7 @@ class DiscoveryTests(Base, TestCase):
         self.assertFalse(self.call(self.detail, dict(action="accept_transfer"))["map_visible"])
         self.assertIsNone(Plan.objects.get().map_consent)
 
-    def test_missing_validity_flag_rejects_team_route_without_fetch(self):
+    def test_missing_validity_flag_checked_once_then_reused(self):
         route = Route.objects.create(destination=self.dest, status="published")
         version = RouteVersion.objects.create(
             route=route, title="环线", version_no=1, coverage="complete", primary_destination=self.dest,
@@ -249,9 +340,11 @@ class DiscoveryTests(Base, TestCase):
         self.assertTrue(versions.filter(geometry__valid_route=True).exists())
         versions.update(geometry=Func(F("geometry"), Value("$.valid_route"), function="JSON_REMOVE"))
         self.assertTrue(versions.filter(geometry__valid_route__isnull=True).exists())
+        result = self.call(self.detail, dict(action="publish", route_revision=0, route_version_id=str(version.uuid)))
+        self.assertEqual(result["route_revision"], 1)
+        self.assertTrue(versions.filter(geometry__valid_route=True).exists())
         with patch("hiking_routes.geo_store.load", side_effect=AssertionError("read full geometry")):
-            self.call(self.detail, dict(action="publish", route_revision=0, route_version_id=str(version.uuid)), status=409)
-        self.assertEqual(self.call(self.detail)["route_revision"], 0)
+            self.assertEqual(self.call(self.detail)["route_version_id"], str(version.uuid))
 
     def test_preview_without_registered_track_cannot_be_published(self):
         route = Route.objects.create(destination=self.dest, status="published")

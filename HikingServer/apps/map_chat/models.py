@@ -672,3 +672,15 @@ class ResourceRef(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["kind", "entity_id", "invalidated_at"])]
+
+
+class TeamRecommendation(models.Model):
+    """No row means use the original itinerary. An empty row explicitly clears it."""
+    plan = models.OneToOneField("hiking_plans.Plan", primary_key=True, on_delete=models.CASCADE)
+    version = models.ForeignKey("hiking_routes.RouteVersion", null=True, on_delete=models.PROTECT)
+    private_id = models.UUIDField(null=True)
+    title = models.CharField(max_length=120, blank=True)
+    snapshot = models.JSONField(null=True)
+
+    class Meta:
+        db_table = "map_chat_team_recommendation"

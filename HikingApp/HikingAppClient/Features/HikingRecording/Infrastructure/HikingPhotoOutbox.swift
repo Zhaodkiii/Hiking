@@ -163,7 +163,7 @@ extension HikingTrackStore {
     }
 
     func photoTransfers(owner: Int64, activity: String? = nil, pendingOnly: Bool = false,
-                        runnable: Bool = false, consentOnly: Bool = false) throws -> [HikingPhotoTransfer] {
+                        runnable: Bool = false, consentOnly: Bool = false, teamDraft: String? = nil) throws -> [HikingPhotoTransfer] {
         var rows: [HikingPhotoTransfer] = []
         var sql = """
             SELECT t.hike,t.photo_id,t.waypoint,t.file_id,t.attempts,t.next_at,t.blocked,t.sha256
@@ -176,9 +176,12 @@ extension HikingTrackStore {
         if consentOnly {
             sql += """
 
-                 AND EXISTS(SELECT 1 FROM hike_publication_consent c WHERE c.hike=t.hike
-                  AND c.owner=s.owner_id AND ((c.revision=s.local_revision AND s.local_revision>s.acked_revision) OR (c.revision=1 AND s.local_revision=0)))
+                 AND ((t.hike=? AND t.waypoint=1 AND s.local_revision=0) OR EXISTS(
+                    SELECT 1 FROM hike_publication_consent c WHERE c.hike=t.hike
+                    AND c.owner=s.owner_id AND ((c.revision=s.local_revision AND s.local_revision>s.acked_revision)
+                        OR (c.revision=1 AND s.local_revision=0))))
                 """
+            values.append(teamDraft.map(Value.text) ?? .null)
         }
         // Two active slots plus one lookahead to schedule the next retry.
         if runnable {
@@ -261,7 +264,7 @@ extension HikingTrackStore {
 
 extension HikingTrackStore {
     /// Explicitly authorize this open draft's photos and its first finished snapshot only.
-    func authorizeLiveActivity(_ id: String, owner: Int64) throws {
+    func authorizeLiveActivity(_ id: String, owner: Int64, publish: Bool = true) throws {
         guard cloudVisibilityOwner == owner, try ownsOpenDraft(id) else { throw HikingOSSFileError.accountChanged }
         try execute("BEGIN IMMEDIATE")
         do {
@@ -269,8 +272,11 @@ extension HikingTrackStore {
                         [.text(id), .text(String(owner))])
             guard let state = try syncActivityState(recordID: id), state.ownerID == owner,
                   state.localRevision == 0, !state.deleted else { throw HikingOSSFileError.accountChanged }
-            try execute("INSERT OR REPLACE INTO hike_publication_consent(hike,owner,revision) VALUES(?,?,1)",
-                        [.text(id), .text(String(owner))])
+            // Team consent is in-memory only. Never enqueue a public finished activity.
+            if publish {
+                try execute("INSERT OR REPLACE INTO hike_publication_consent(hike,owner,revision) VALUES(?,?,1)",
+                            [.text(id), .text(String(owner))])
+            }
             try execute("COMMIT")
         } catch {
             try? execute("ROLLBACK")

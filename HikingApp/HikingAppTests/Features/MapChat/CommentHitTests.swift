@@ -141,18 +141,21 @@ nonisolated final class CommentHitTests: XCTestCase {
                 .environment(runtime)
                 .environment(\.scenePhase, .active)
                 .dynamicTypeSize(.large)
+                .environment(\.verticalSizeClass, .regular)
         }.frame(height: 260))
         window.isHidden = false
         defer { window.isHidden = true }
         func touchesMap(_ x: CGFloat, _ y: CGFloat) -> Bool {
             window.hitTest(map.convert(.init(x: x, y: y), to: window), with: nil) === map
         }
+        // Portrait supports four messages. Compact height caps the feed at two.
         for expanded in [true, false, true] {
             live.expandedComments = expanded
             try await Task.sleep(for: .milliseconds(300))
             XCTAssertFalse(touchesMap(28, 22))
             XCTAssertEqual(touchesMap(40, 64), !expanded)
-            XCTAssertTrue(touchesMap(40, 90), "The map below the two-line feed stays interactive")
+            XCTAssertEqual(touchesMap(40, 90), !expanded)
+            XCTAssertTrue(touchesMap(40, 198), "The map below the portrait feed stays interactive")
             XCTAssertTrue(touchesMap(map.bounds.width - 30, 64))
         }
         live.commentsEnabled = false

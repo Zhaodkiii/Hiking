@@ -197,6 +197,8 @@ nonisolated struct HikingPublishedRoute: Codable, Identifiable, Sendable {
     var placeMatch: HikingPlaceMatch? = nil
     let demo: Bool?
     let evidence: Evidence?
+    var teamOnly: Bool? = nil
+    var teamPhotos: [Data]? = nil
     var waypoints: [HikingOfflineWaypoints.Waypoint]? = nil
     var photos: [HikingOfflineWaypoints.Waypoint.Photo]? = nil
 

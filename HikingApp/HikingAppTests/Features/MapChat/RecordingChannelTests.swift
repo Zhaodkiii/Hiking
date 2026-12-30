@@ -474,7 +474,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         struct Fixture: Decodable {
             struct Geometry: Decodable { let kind, digest, geojson: String }
             let account, nearby_account: Int64
-            let nearby_plan, plan, room, destination, place, route: String
+            let nearby_plan, plan, room, destination, place, route, teammate_session: String
             let geometry: [Geometry]
         }
         let folder = URL.documentsDirectory.appendingPathComponent("HK27")
@@ -542,8 +542,13 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertEqual(live.roomID, fixture.room)
         XCTAssertTrue(live.activeTeam)
         XCTAssertNil(record.reliableRecordingFix(at: .now))
-        XCTAssertFalse(nearbyMap.annotations.contains { $0 is LivePersonPin })
-        XCTAssertTrue(live.people.isEmpty)
+        // The viewer has no usable fix, but the two teammates must still be rendered.
+        for _ in 0..<60 where live.team.mapPeople.count < 2 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThanOrEqual(live.people.count, 2)
+        XCTAssertTrue(live.people.allSatisfy(\.teamOnly))
+        XCTAssertEqual(Set(nearbyMap.annotations.compactMap { ($0 as? LivePersonPin)?.id }), Set(live.people.map(\.id)))
         // Enough for nearby discovery, still insufficient for automatic room entry.
         accuracy = 70
         fix()
@@ -631,6 +636,10 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await snap("invite")
         live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(700))
+        live.present(.team(.route))
+        try await snap("chooser", 1900)
+        live.dismissTeamSheet()
+        try await Task.sleep(for: .milliseconds(700))
         let route = try await api.routeVersion(fixture.route)
         XCTAssertTrue(record.selectPublishedReference(route))
         live.present(.team(.route))
@@ -639,8 +648,30 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(700))
         try await live.team.act("publish", routeVersionId: fixture.route)
         XCTAssertEqual(live.team.team?.routeVersionId, fixture.route)
-        try await live.team.act("end")
+        var localRoute = route
+        localRoute.teamOnly = true
+        let uploaded = try TeamRouteUpload(localRoute)
+        try await live.team.act("publish", privateRoute: uploaded)
+        let privateID = try XCTUnwrap(live.team.team?.routeVersionId)
+        XCTAssertNotEqual(privateID, fixture.route)
+        XCTAssertEqual(live.team.team?.teamOnly, true)
         XCTAssertEqual(record.mapReferenceID, fixture.route)
+        let privateCopy = try await chat.api.teamRoute(privateID, planID: temporary.id)
+        XCTAssertEqual(privateCopy.geometry, route.geometry)
+        live.present(.team(.route))
+        try await snap("private-route", 1500)
+        live.dismissTeamSheet()
+        try await Task.sleep(for: .milliseconds(700))
+        try await live.followTeamRoute(privateID, recording: record, api: api)
+        XCTAssertEqual(record.mapReferenceID, "team-" + privateID)
+        XCTAssertTrue(live.team.team?.adoptedByMe == true)
+        try await live.team.act("clear")
+        do {
+            _ = try await chat.api.teamRoute(privateID, planID: temporary.id)
+            XCTFail("Withdrawn private route was still downloadable")
+        } catch DestinationAPIError.http(404, _) {}
+        try await live.team.act("end")
+        XCTAssertEqual(record.mapReferenceID, "team-" + privateID)
         try record.applySavedReference(nil)
         try await Task.sleep(for: .milliseconds(600))
         try await live.enterTeam(fixture.plan, runtime: chat)
@@ -676,9 +707,34 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertEqual(pins.count, live.people.count)
         XCTAssertFalse(pins.isEmpty)
         XCTAssertTrue(pins.contains { map.bounds.contains(map.convert($0.coordinate, toPointTo: map)) })
+        let teammate = try XCTUnwrap(pins.first { $0.id == fixture.teammate_session })
+        map.setRegion(MKCoordinateRegion(center: teammate.coordinate,
+                      latitudinalMeters: 800, longitudinalMeters: 800), animated: false)
+        try await Task.sleep(for: .milliseconds(800))
+        let view = try XCTUnwrap(map.view(for: teammate) as? LiveAvatarView)
+        map.delegate?.mapView?(map, didSelect: view)
+        for _ in 0..<60 where live.selection.hike.result?.summary == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await snap("team-hike")
+        let summary = try XCTUnwrap(live.selection.hike.result?.summary)
+        XCTAssertEqual(summary.distance, 2450)
+        XCTAssertEqual(summary.reference?.uuidString.lowercased(), fixture.route)
+        XCTAssertTrue(live.selection.selection.first?.teamOnly == true)
+        live.selection.dismiss()
         live.focus(try XCTUnwrap(live.people.first?.author.id))
         try await snap("focus")
         live.focusedMember = nil
+        live.present(.team(.sharing))
+        try await snap("team-settings", 1200)
+        XCTAssertTrue(record.broadcast.isTeam)
+        XCTAssertFalse(record.broadcast.isPublic)
+        try record.broadcast.setTeamSharing(false, recording: record)
+        XCTAssertTrue(live.team.sharing)
+        XCTAssertFalse(record.broadcast.isTeam)
+        try record.broadcast.setTeamSharing(true, recording: record)
+        live.dismissTeamSheet()
+        try await Task.sleep(for: .milliseconds(600))
         live.present(.team(.details))
         try await snap("people")
         live.dismissTeamSheet()

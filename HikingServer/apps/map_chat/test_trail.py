@@ -410,3 +410,94 @@ class TrailTests(Base, TestCase):
         self.login(self.c)
         self.call(self.roompath, status=403)
         self.assertFalse(self.call("inbox/")["items"])
+
+    def test_team_only_route(self):
+        source = dict(title="私有环线", geometry=dict(type="MultiLineString",
+                      coordinates=[[[110, 30], [110, 31], [110, 30]]]),
+                      waypoints=[dict(name="休息点", lat=30, lon=110)])
+        body = dict(action="publish", private_route=source, route_revision=0)
+        key = uid()
+        result = self.call(self.detail, body, key=key)
+        self.assertTrue(result["team_only"])
+        self.assertEqual(result, self.call(self.detail, body, key=key))
+        self.assertFalse(RouteVersion.objects.exists())
+        self.assertIsNone(Plan.objects.get().route_version_id)
+        path = self.detail + "route/" + result["route_version_id"] + "/"
+        self.assertTrue(self.call(self.roompath)["team"]["team_only"])
+        self.login(self.b)
+        self.call(path, status=403)
+        self.assertNotIn("route_title", self.apply("preview"))
+        self.approve()
+        self.login(self.b)
+        snapshot = self.call(path)
+        self.assertEqual(snapshot["geometry"], source["geometry"])
+        self.assertEqual(snapshot["waypoints"][0]["name"], "休息点")
+        self.call(self.detail, dict(body, route_revision=1), status=403)
+        self.assertEqual(self.call(self.detail, dict(action="adopt", route_revision=1))["adopted_count"], 1)
+        self.call(self.detail, dict(action="leave"))
+        self.call(path, status=403)
+        self.login(self.a)
+        new = self.call(self.detail, dict(body, route_revision=1))
+        self.call(path, status=404)
+        self.call(self.detail, dict(action="clear", route_revision=2))
+        self.call(self.detail + "route/" + new["route_version_id"] + "/", status=404)
+
+    def test_reject_invalid_private_route_and_media(self):
+        source = dict(title="test", geometry=dict(type="MultiLineString", coordinates=[[[0, 0], [0, 0]]]))
+        body = dict(action="publish", private_route=source, route_revision=0)
+        self.call(self.detail, body, status=422)
+        self.call(self.detail, dict(body, route_version_id=uid()), status=400)
+        self.call(self.detail, dict(body, private_route=dict(source, photos=["secret"])), status=400)
+        self.assertEqual(self.call(self.detail)["route_revision"], 0)
+
+    def test_cross_destination_keeps_plan(self):
+        route = Route.objects.create(status="published")
+        v = RouteVersion.objects.create(route=route, title="附近", version_no=1, distance_m=100,
+            geometry=dict(type="MultiLineString", coordinates=[[[110, 30], [110, 31]]]))
+        route.published_version = v
+        route.save()
+        before = Plan.objects.get()
+        result = self.call(self.detail, dict(action="publish", route_version_id=str(v.uuid), route_revision=0))
+        self.assertEqual(result["route_version_id"], str(v.uuid))
+        self.assertEqual(Plan.objects.get().destination_id, before.destination_id)
+        self.assertEqual(Plan.objects.get().route_version_id, before.route_version_id)
+
+    def test_private_photos_are_opt_in_and_team_scoped(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+
+        # Real imported routes regularly exceed the chat message size limit.
+        line = [[110 + i / 100000, 30] for i in range(6500)]
+        source = dict(title="私有", geometry=dict(type="MultiLineString", coordinates=[line]), team_photos=["bad"])
+        body = dict(action="publish", private_route=source, route_revision=0)
+        self.call(self.detail, body, status=422)
+        photo = BytesIO()
+        Image.new("RGB", (32, 32)).save(photo, "JPEG", comment=b"unshared metadata")
+        source["team_photos"] = [base64.b64encode(photo.getvalue()).decode()]
+        result = self.call(self.detail, body)
+        self.assertNotIn("team_photos", result)
+        path = self.detail + "route/" + result["route_version_id"] + "/"
+        item = self.call(path)
+        self.assertEqual(len(item["geometry"]["coordinates"][0]), len(line))
+        self.assertNotIn(b"unshared metadata", base64.b64decode(item["team_photos"][0]))
+        self.call(self.detail, dict(action="end"))
+        self.call(path, status=404)
+
+    def test_owned_private_track_is_owner_only(self):
+        route = Route.objects.create(status="withdrawn", owner=self.a)
+        version = RouteVersion.objects.create(route=route, title="私有", version_no=1, distance_m=100,
+            geometry=dict(type="MultiLineString", coordinates=[[[110, 30], [110, 31]]]))
+        route.published_version = version
+        route.save()
+        path = ROOT + "library/" + str(version.uuid) + "/"
+        item = self.call(path)
+        self.assertTrue(item["team_only"])
+        self.assertNotEqual(item["version_id"], str(version.uuid))
+        self.approve()
+        self.login(self.b)
+        self.call(path, status=404)
+        self.login(self.a)
+        route.withdrawal_requires_operator = True
+        route.save()
+        self.call(path, status=404)

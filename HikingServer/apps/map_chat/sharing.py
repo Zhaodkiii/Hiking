@@ -33,7 +33,7 @@ from .models import Area, Author, Restriction, Room
 
 logger = logging.getLogger(__name__)
 CACHE = caches["map_chat"]
-TTL = {"avatar": 90, "anonymous": 120, "team": 120}
+TTL = {"avatar": 90, "anonymous": 120, "team": 300}
 INTERVAL = {"avatar": 60, "anonymous": 30, "team": 60}
 POLICY = 1
 
@@ -318,20 +318,27 @@ def _visible_authors(room, user, kind, points):
     return hidden, authors
 
 
-def live_avatar_owner(user, sid, *, publishing=False):
+def live_owner(user, sid, kind, *, publishing=False):
     """Use the same lease and visibility rules without generating portraits or outing cards."""
     lease = CACHE.get("im:lease:" + sid)
-    if not settings.IM_ENABLED or not lease or lease["kind"] != "avatar":
+    if (not settings.IM_ENABLED or kind not in ("avatar", "team") or not lease
+            or lease["kind"] != kind or lease["reply"]["lease_until"] <= now()):
         return None
     room = get_room(user, lease["room"])
-    _check(room, "avatar", user, None)
-    points = list(_live(room, "avatar", [sid]))
+    _check(room, kind, user, None)
+    if kind == "team":
+        from .models import TeamMember
+        if (room.plan.attendance.get(str(lease["uid"]), {}).get("finished")
+                or not TeamMember.objects.filter(room=room, user_id=lease["uid"], revoked_at=None,
+                    membership_epoch=lease.get("member_epoch"), itinerary_revision=room.plan.itinerary_revision).exists()):
+            return None
+    points = list(_live(room, kind, [sid]))
     if not points or points[0]["uid"] != lease["uid"]:
         return None
     uid = lease["uid"]
     if publishing:
         return uid if user.pk == uid else None
-    hidden, authors = _visible_authors(room, user, "avatar", points)
+    hidden, authors = _visible_authors(room, user, kind, points)
     return uid if uid in authors and uid not in hidden else None
 
 

@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils.timezone import now
 from hiking_plans.models import Participant, Plan
-from hiking_routes.models import FieldActor, HikingProfile
+from hiking_routes.models import HikingProfile
 from map_chat.models import Room
 
 from .client import Rejected
@@ -21,7 +21,7 @@ CHAT = "map-chat/"
 
 @transaction.atomic
 def identity(scene, slot):
-    actor = FieldActor.objects.select_related("user").filter(scene=scene, slot=slot).first()
+    actor = scene.fieldactor_set.select_related("user").filter(slot=slot).first()
     if actor:
         return actor
     user = get_user_model().objects.create_user(username="field_" + uuid4().hex, password=token_urlsafe(36))
@@ -37,7 +37,7 @@ def identity(scene, slot):
             "bio": choice(["喜欢晨登和山顶日出", "周末在山里", "慢慢走，沿途拍照"]) + " · 模拟测试",
         },
     )
-    return FieldActor.objects.create(scene=scene, user=user, slot=slot)
+    return scene.fieldactor_set.create(user=user, slot=slot)
 
 
 def cleanup(scene, api):
@@ -150,8 +150,10 @@ class Scene:
         sample = {"sampled_at": stamp}
         if channel == "team":
             path = f"{CHAT}teams/{w.team['id']}/live/"
-            start.update(member_revision=w.team["revision"], itinerary_revision=1)
+            start.update(member_revision=w.team["revision"], itinerary_revision=w.team.get("itinerary", 1))
             sample.update(member_revision=w.team["revision"], point=point, accuracy_m=6)
+            if w.kind == "teammate":
+                sample.update(progress=w.route_fraction, stationary=w.paused)
         else:
             start.update(boundary_revision=self.revision)
             sample.update(boundary_revision=self.revision, accuracy_band="good")

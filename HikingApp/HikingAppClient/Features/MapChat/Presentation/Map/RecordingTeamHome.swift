@@ -15,9 +15,7 @@ struct RecordingTeamHome: View {
     @Environment(\.dismiss) private var dismiss
 
     private var visibility: String {
-        if !live.team.sharing { return L10n.ui("已关闭") }
-        if value.mapVisible == true { return L10n.ui("附近可见") }
-        return value.mapEnabled == true ? L10n.ui("等待定位") : L10n.ui("仅队内")
+        live.team.positionStatus
     }
 
     var body: some View {

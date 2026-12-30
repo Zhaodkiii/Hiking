@@ -11,6 +11,10 @@ struct HikingSavedActivityView: View {
     var autoReplay = false
     var finishIssue: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var crew: CrewReplaySync?
+    @State private var ownTrack: CrewTrack?
+    @State private var story: CrewTimeline?
+    @State private var localPhotos: [UUID:URL] = [:]
     @State private var replayPath: HikingReplayPath?
     @State private var stops: [HikingReplayStop] = []
     @State private var replayDone = false
@@ -22,7 +26,7 @@ struct HikingSavedActivityView: View {
     @State private var showReplayCredit = false
     @State private var publicationLookup = UUID()
     @State private var checkingVisibility = true
-    private var expanded: Bool { autoReplay && finishIssue == nil && !replayDone && !reducedMotion && !trimmed && !draftFailed }
+    private var expanded: Bool { (autoReplay || replayRun > 0) && finishIssue == nil && !replayDone && !reducedMotion && !trimmed && !draftFailed }
     @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
@@ -105,6 +109,7 @@ struct HikingSavedActivityView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         headline
                         keyMetrics
+                        crewCard
                         HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                         photoStrip
                         if !localPreview { publicationCard }
@@ -127,6 +132,31 @@ struct HikingSavedActivityView: View {
             .scrollDisabled(detailsHidden)
         }
         .interactiveDismissDisabled(detailsHidden)
+        .task(id: destinationAPI?.accountID) {
+            guard let sync = bindCrew(), sync.grant != nil else { return }
+            crew = sync
+            if !sync.active { sync.upload() }
+            while !Task.isCancelled && sync.enabled {
+                sync.fetch()
+                do { try await Task.sleep(for: .seconds(detailsHidden ? 5 : 15)) } catch { return }
+            }
+        }
+        .onChange(of: destinationAPI?.accountID) {
+            crew?.invalidate()
+            crew = nil
+            story = nil
+            if expanded { replayDone = true }
+        }
+        .onChange(of: crew?.peers.map(\.id)) {
+            guard let story else { return }
+            let ids = Set(crew?.peers.map(\.id) ?? [])
+            if story.tracks.dropFirst().contains(where: { !ids.contains($0.id) }) {
+                self.story = nil
+                replayDone = true
+                shrink = 1
+            }
+        }
+        .onDisappear { crew?.invalidate() }
         .toolbar(expanded && !collapsing ? .hidden : .visible, for: .navigationBar)
         .task(id: collapsing) { if collapsing { await shrinkToDetail() } }
         .background(Color(uiColor:.systemGroupedBackground))
@@ -163,12 +193,9 @@ struct HikingSavedActivityView: View {
                         Button(L10n.ui("管理公开线路"), systemImage: "globe") { showPublisher = true }
                     }
                     if autoReplay {
-                        if let path = replayPath, !trimmed, !draftFailed, !reducedMotion, replayDone {
+                        if replayPath != nil, !trimmed, !draftFailed, !reducedMotion, replayDone {
                             Button(L10n.ui("重播"), systemImage: "arrow.counterclockwise") {
-                                stops = HikingReplayStop.make(path: path, points: waypoints, source: source)
-                                shrink = 0
-                                replayRun += 1
-                                replayDone = false
+                                replay(withTeam: story != nil)
                             }.disabled(collapsing).accessibilityIdentifier("completed.replay")
                         }
                         ShareLink(item: sharedStats) {
@@ -232,7 +259,14 @@ struct HikingSavedActivityView: View {
             loadReview()
             publishedReference = try? session.store?.readPublishedReference(for: record.id)
             if autoReplay && !expanded { replayDone = true }
-            if expanded {
+            let sync = crew ?? bindCrew()
+            if let sync, sync.enabled {
+                crew = sync
+                sync.fetch()
+                if !autoReplay { replayDone = true; shrink = 1 }
+                await prepareCrew(sync)
+            }
+            if expanded || sync?.enabled == true {
                 let lines = segments
                 let heights = mapSamples.map { $0.map(\.altitude) }
                 let path = await Task.detached(priority: .userInitiated) {
@@ -411,6 +445,93 @@ struct HikingSavedActivityView: View {
         return [String(format: "%.2f km", record.distanceMeters / 1000), time, record.ascentText].joined(separator: " · ")
     }
 
+    private func bindCrew() -> CrewReplaySync? {
+        guard let api = destinationAPI, let owner = api.accountID, !localPreview else { return nil }
+        let backend = HikingOSSBackend(baseURL: api.baseURL, accountID: owner, tokens: api.tokens)
+        return session.crew(for: record.id, api: backend)
+    }
+
+    @ViewBuilder private var crewCard: some View {
+        if let sync = crew, sync.enabled || sync.delayed {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(L10n.ui("同行回放"), systemImage: "person.2.fill").font(.headline)
+                    Spacer()
+                    Menu {
+                        Button(L10n.ui("撤回本次同行回放"), role: .destructive) { sync.revoke() }
+                    } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 40) }
+                }
+                if sync.delayed { Text(L10n.ui("同步延迟，将自动重试")).font(.footnote) }
+                if sync.enabled {
+                    if sync.peers.isEmpty {
+                        Label(L10n.ui("暂时没有可播放的队友轨迹"), systemImage: "clock")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text(sync.peers.map { $0.name + ($0.finished ? "" : " · " + L10n.ui("部分轨迹")) }
+                            .joined(separator: "  /  ")).font(.subheadline).lineLimit(3)
+                        if story?.tracks.dropFirst().map(\.version) != sync.peers.map(\.version) {
+                            Text(L10n.ui("有新的同行轨迹")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !trimmed && !draftFailed && !reducedMotion && replayPath != nil {
+                        HStack {
+                            Button(L10n.ui("同行回放")) { replay(withTeam: true) }
+                                .buttonStyle(.borderedProminent).disabled(sync.peers.isEmpty || ownTrack == nil)
+                            Button(L10n.ui("个人回放")) { replay(withTeam: false) }.buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+            .padding(14).background(.background,in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    private func replay(withTeam: Bool) {
+        guard let path = replayPath else { return }
+        story = withTeam ? makeStory() : nil
+        stops = HikingReplayStop.make(path: path, points: waypoints, source: source)
+        shrink = 0
+        replayRun += 1
+        replayDone = false
+    }
+
+    private func makeStory() -> CrewTimeline? {
+        guard let ownTrack, let crew, crew.authorized else { return nil }
+        let others = crew.peers.filter { $0.start <= ownTrack.end && $0.end >= ownTrack.start }
+        return others.isEmpty ? nil : CrewTimeline(tracks: [ownTrack] + others)
+    }
+
+    private func prepareCrew(_ sync: CrewReplaySync) async {
+        guard let grant = sync.grant else { return }
+        var urls = [UUID:URL]()
+        let markers = waypoints.map { mark in
+            let photos = mark.photoURLs.map { url in
+                let id = UUID()
+                urls[id] = url
+                return id
+            }
+            return CrewMarker(title: mark.title, time: mark.createdAt.timeIntervalSince1970,
+                              lat: mark.coordinate.latitude, lon: mark.coordinate.longitude, photos: photos,
+                              group: mark.title.contains("合影") || mark.title.localizedCaseInsensitiveContains("group photo"))
+        }
+        localPhotos = urls
+        let lines = segments, samples = mapSamples, id = sync.id, name = L10n.ui("我")
+        let track = await Task.detached(priority: .userInitiated) { () -> CrewTrack? in
+            var rows = [[Double]]()
+            for (segment, pair) in zip(lines,samples).enumerated() {
+                for (point, fix) in zip(pair.0,pair.1) {
+                    guard let t = fix.timestamp else { continue }
+                    rows.append([t,point.latitude,point.longitude,fix.altitude ?? -10000,Double(segment)])
+                }
+            }
+            return CrewTrack(item: .init(id: id, name: name, look: grant.look, version: 1, finished: true,
+                                         points: rows, markers: markers))
+        }.value
+        guard !Task.isCancelled, crew === sync else { return }
+        ownTrack = track
+        if expanded { story = makeStory() }
+    }
+
     private func collapseReplay() {
         guard !replayDone else { return }
         guard !reducedMotion else { replayDone = true; return }
@@ -434,8 +555,12 @@ struct HikingSavedActivityView: View {
     }
 
     @ViewBuilder private func activityMap(availableHeight: CGFloat, safe: EdgeInsets) -> some View {
-        if let path = replayPath, !trimmed, !draftFailed {
-            HikingReplayView(path: path, record: record, stops: stops, detailReady: !detailsHidden, safeInsets: safe, onFinish: collapseReplay)
+        if let story, let crew, crew.authorized, !trimmed, !draftFailed {
+            CrewReplayView(story: story, sync: crew, localPhotos: localPhotos, safe: safe, finish: collapseReplay)
+                .frame(height: 236 + max(0, availableHeight - 236) * (1 - detailFraction))
+                .overlay { if !detailsHidden { openMapButton } }
+        } else if let path = replayPath, !trimmed, !draftFailed, autoReplay || replayRun > 0 {
+            HikingReplayView(path: path, record: record, stops: stops, samples: mapSamples, detailReady: !detailsHidden, safeInsets: safe, onFinish: collapseReplay)
             .frame(height: 236 + max(0, availableHeight - 236) * (1 - detailFraction))
             .overlay { if !detailsHidden { openMapButton } }
         } else if expanded && !draftFailed && !trimmed {

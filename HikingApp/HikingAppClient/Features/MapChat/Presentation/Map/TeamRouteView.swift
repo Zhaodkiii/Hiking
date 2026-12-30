@@ -1,4 +1,5 @@
 import MapKit
+import PhotosUI
 import SwiftUI
 
 struct TeamRouteView: View {
@@ -18,23 +19,20 @@ struct TeamRouteView: View {
     @State private var route: HikingPublishedRoute?
     @State private var retry = 0
     @State private var errorText: String?
+    @State private var attachments: [Data] = []
+    @State private var importing = false
     @State private var pickedPreview: HikingPublishedRoute?
 
-    private var current: TrailTeamRoute? {
-        guard recordingMode, let reference = recording.publishedReference, UUID(uuidString: reference.versionId) != nil,
-              !recording.referenceReversed else { return nil }
-        return TrailTeamRoute(id: reference.versionId, title: reference.title)
-    }
-    private var target: TrailTeamRoute? { choice ?? value.route ?? (value.isLeader ? current : nil) }
+    private var target: TrailTeamRoute? { choice ?? value.route }
     private var publishing: Bool { value.isLeader && target?.id != value.route?.id }
-    private var following: Bool { recording.publishedReference?.versionId == target?.id && !recording.referenceReversed }
+    private var following: Bool { recording.publishedReference?.versionId == target.map { value.teamOnly == true ? "team-" + $0.id : $0.id } && !recording.referenceReversed }
 
     var body: some View {
         Group {
             if value.isLeader && (target == nil || picking) {
-                privateRouteNotice.padding(.horizontal, 20)
-                TeamRouteChooser(api: runtime.destinationAPI, destinationID: value.destinationId,
+                TeamRouteChooser(api: runtime.destinationAPI, destinationID: value.destinationId, recordingMode: recordingMode,
                                  active: value.routeVersionId, offline: session.offline, preview: { picked in
+                    attachments = []
                     pickedPreview = picked
                     choice = TrailTeamRoute(id: picked.versionId, title: picked.title)
                     picking = false
@@ -53,6 +51,8 @@ struct TeamRouteView: View {
         .onChange(of: value.routeVersion) {
             if !busy {
                 choice = nil
+                pickedPreview = nil
+                attachments = []
                 picking = false
                 problem = L10n.ui("队伍线路已更新，请查看最新版。")
             }
@@ -79,11 +79,11 @@ struct TeamRouteView: View {
                 if value.isLeader { leaderOptions }
                 if let target {
                     if publishing {
-                        primary(L10n.ui("发布到队伍"), id: "team.route.publish") {
-                            change("publish", id: target.id)
-                        }.disabled(session.offline)
-                        if choice != nil && value.route != nil {
-                            Button(L10n.ui("取消选择")) { choice = nil }.frame(maxWidth: .infinity, minHeight: 44)
+                        primary(pickedPreview?.teamOnly == true ? L10n.ui("仅推荐给本队") : L10n.ui("发布到队伍"), id: "team.route.publish") {
+                            change("publish", id: target.id, privateSource: pickedPreview?.versionId == target.id && pickedPreview?.teamOnly == true ? pickedPreview : nil)
+                        }.disabled(session.offline || importing)
+                        if choice != nil {
+                            Button(L10n.ui("取消选择")) { choice = nil; pickedPreview = nil; attachments = [] }.frame(maxWidth: .infinity, minHeight: 44)
                         }
                     } else if !recordingMode {
                         Text(L10n.ui("开始记录后可在地图上跟随这条线路。")).font(.footnote).foregroundStyle(.secondary)
@@ -111,13 +111,17 @@ struct TeamRouteView: View {
             route = nil
             errorText = nil
             guard let id = target?.id else { return }
-            if let pickedPreview, pickedPreview.versionId == id {
-                route = pickedPreview
-                return
+            if let pickedPreview, pickedPreview.versionId == id { route = pickedPreview }
+            if route?.teamOnly == true { return }
+            let preview: HikingPublishedRoute?
+            if value.teamOnly == true && value.routeVersionId == id {
+                preview = try? await session.privateRoute(id, planID: value.id)
+            } else {
+                preview = await runtime.destinationAPI.routePreview(versionID: id)
             }
-            let preview = await runtime.destinationAPI.routePreview(versionID: id)
             guard !Task.isCancelled, target?.id == id else { return }
             guard let preview, preview.versionId == id else {
+                if route != nil { return }
                 errorText = L10n.ui("暂时无法显示预览，可重试或直接加载完整线路。")
                 return
             }
@@ -141,35 +145,30 @@ struct TeamRouteView: View {
                 Text(L10n.ui("距线路直线约 ") + RecordingRouteDistance.text(meters)).font(.footnote).foregroundStyle(.secondary)
             }
         }
+        if route.teamOnly == true {
+            Label(L10n.ui("仅本队可查看轨迹、标记和选中的照片，不公开发布。"), systemImage: "lock.fill")
+                .font(.footnote).foregroundStyle(.secondary)
+            TeamRoutePhotos(published: route.teamPhotos ?? [], editing: publishing,
+                            photos: $attachments, importing: $importing, problem: $problem)
+                .id(route.versionId)
+        }
+        HikingRoutePublicContent(route: route, api: runtime.destinationAPI)
         if route.coverage != "complete" {
             Label(L10n.ui("仅覆盖部分路段，跟线时请留意轨迹中断处"), systemImage: "exclamationmark.triangle").font(.footnote)
         }
     }
 
-    @ViewBuilder private var privateRouteNotice: some View {
-        if recordingMode && recording.mapReferenceID != nil && current == nil {
-            Text(L10n.ui("私人轨迹、导入文件和反向跟线仅供本人使用。请选可分享的公开线路。"))
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
     @ViewBuilder private var leaderOptions: some View {
-        if let current, current.id != target?.id {
-            Button { choice = current } label: {
-                LabeledContent(L10n.ui("使用当前线路"), value: current.title).frame(minHeight: 44)
-            }
-        }
         Button { picking = true } label: {
             HStack {
-                Text(target == nil ? L10n.ui("选择线路") : L10n.ui("选择其他线路"))
+                Text(L10n.ui("选择其他线路"))
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityIdentifier("team.route.select")
-        privateRouteNotice
-        if publishing || target == nil {
-            Text(L10n.ui("可推荐已公开发布、轨迹有效的完整或部分线路。队友可自行决定是否跟随。"))
+        if publishing {
+            Text(L10n.ui("队友可自行决定是否跟随"))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if session.offline { Text(L10n.ui("网络恢复后可发布线路")).font(.footnote).foregroundStyle(.secondary) }
@@ -181,7 +180,7 @@ struct TeamRouteView: View {
             .accessibilityIdentifier(id)
     }
 
-    private func change(_ action: String, id: String? = nil) {
+    private func change(_ action: String, id: String? = nil, privateSource: HikingPublishedRoute? = nil) {
         guard !busy else { return }
         guard session.team?.id == value.id, session.team?.routeVersion == value.routeVersion else {
             problem = L10n.ui("队伍或推荐线路已变更，请重新进入队伍线路。")
@@ -195,7 +194,9 @@ struct TeamRouteView: View {
                     throw ChatFailure.stale
                 }
                 if action == "follow", let id { try await follow(id) }
-                else { try await session.act(action, routeVersionId: id) }
+                else if let privateSource {
+                    try await session.act(action, privateRoute: TeamRouteUpload(privateSource, photos: attachments))
+                } else { try await session.act(action, routeVersionId: id) }
                 close()
             } catch { problem = error.localizedDescription }
         }
@@ -223,23 +224,40 @@ struct TeamRouteMap: View {
 struct TeamRouteChooser: View {
     let api: DestinationAPI
     let destinationID: String?
+    let recordingMode: Bool
+    @Environment(ChatRuntime.self) private var runtime
     let active: String?
     let offline: Bool
     let preview: (HikingPublishedRoute) -> Void
     let recommend: (HikingPublishedRoute) -> Void
-    @State private var selectedID: String?
-    private var selected: HikingPublishedRoute? {
-        let all = downloads + saved + routes
-        return all.first { $0.versionId == selectedID } ?? all.first
-    }
+    private enum Scope: String { case place, nearby, mine }
+    @State private var scope: Scope?
+    private var tab: Scope { scope ?? (destinationID == nil ? .nearby : .place) }
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var search = ""
     @State private var routes: [HikingPublishedRoute] = []
     @State private var saved: [HikingPublishedRoute] = []
     @State private var downloads: [HikingPublishedRoute] = []
+    @State private var entries: [String: HikingGPXFiles.Entry] = [:]
+    @State private var selectedID: String?
     @State private var loading = true
     @State private var problem: String?
     @State private var retry = 0
+    @State private var opening: String?
+    @State private var cursor: String?
+    @State private var center: CLLocationCoordinate2D?
+    @State private var more = false
+    @State private var current: HikingPublishedRoute?
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var selected: HikingPublishedRoute? {
+        if let selectedID {
+            if current?.versionId == selectedID { return current }
+            for group in [routes, saved, downloads] {
+                if let item = group.first(where: { $0.versionId == selectedID }) { return item }
+            }
+        }
+        return current ?? routes.first ?? saved.first ?? downloads.first
+    }
 
     var body: some View {
         ScrollView {
@@ -249,48 +267,79 @@ struct TeamRouteChooser: View {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
                     Button(L10n.ui("重试")) { retry += 1 }
                 }
-                section(L10n.ui("已下载"), items: downloads)
+                if let current { section(L10n.ui("当前正在跟随"), items: [current]) }
+                section(tab == .mine ? L10n.ui("我的线路") : query.isEmpty ?
+                        (tab == .nearby ? L10n.ui("附近线路") : L10n.ui("地点线路")) : L10n.ui("搜索结果"), items: routes)
                 section(L10n.ui("收藏"), items: saved)
-                section(search.isEmpty ? (destinationID == nil ? L10n.ui("附近与推荐") : L10n.ui("地点线路")) : L10n.ui("搜索结果"), items: routes)
-                if !loading && problem == nil && routes.isEmpty && saved.isEmpty && downloads.isEmpty {
-                    ContentUnavailableView(L10n.ui("暂无可分享的线路"), systemImage: "map", description: Text(L10n.ui("试试搜索其他地点或线路名称。")))
+                section(L10n.ui("已下载"), items: downloads)
+                if cursor != nil {
+                    Button(L10n.ui("加载更多")) { more = true }.disabled(more)
+                } else if !loading && problem == nil && selected == nil {
+                    ContentUnavailableView(L10n.ui("暂无可分享的线路"), systemImage: "map",
+                                           description: Text(L10n.ui("试试搜索其他地点或线路名称。")))
                 }
             }.padding(.horizontal, 22)
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .top) {
+        .safeAreaInset(edge: .top) { filters }
+        .safeAreaInset(edge: .bottom) { actions }
+        .disabled(opening != nil)
+        .task(id: "\(tab.rawValue)-\(query)-\(retry)-\(destinationID ?? "")-\(api.accountID ?? 0)") { await load() }
+        .task(id: more) { if more { await loadMore() } }
+        .task(id: opening) { if let opening { await open(opening) } }
+    }
+
+    private var filters: some View {
+        VStack {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L10n.ui("搜索公开线路"), text: $search).submitLabel(.search)
+                TextField(tab == .mine ? L10n.ui("我的线路") : L10n.ui("搜索公开线路"), text: $search).submitLabel(.search)
                 if !search.isEmpty {
                     Button(L10n.ui("清除"), systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly)
                 }
             }.padding(.horizontal, 14).frame(minHeight: 44)
                 .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
-                .padding(.horizontal, 20).padding(.vertical, 6).background(.background)
-        }
-        .safeAreaInset(edge: .bottom) {
-            if let selected {
-                VStack(spacing: 8) {
-                    HStack(spacing: 14) {
+            Picker(L10n.ui("队伍线路"), selection: Binding(get: { tab }, set: { scope = $0; search = "" })) {
+                if destinationID != nil { Text(L10n.ui("地点线路")).tag(Scope.place) }
+                Text(L10n.ui("附近线路")).tag(Scope.nearby)
+                Text(L10n.ui("我的线路")).tag(Scope.mine)
+            }.pickerStyle(.segmented)
+        }.padding(.horizontal, 20).padding(.vertical, 6).background(.background)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let selected {
+            let isPrivate = selected.teamOnly == true
+            VStack(spacing: 8) {
+                HStack(spacing: 14) {
+                    if !isPrivate {
                         Button(L10n.ui("预览")) { preview(selected) }.frame(minHeight: 44)
-                        Button { recommend(selected) } label: {
-                            Text(active == selected.versionId ? L10n.ui("已推荐") : L10n.ui("推荐给队友")).font(.headline).frame(maxWidth: .infinity)
-                        }.buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
-                            .disabled(offline || active == selected.versionId || loading)
-                            .accessibilityIdentifier("team.route.publish")
                     }
-                    Text(offline ? L10n.ui("网络恢复后可发布线路") : selected.coverage == "complete" ? L10n.ui("队友可自行决定是否跟随") : L10n.ui("仅覆盖部分路段，请留意轨迹中断处"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }.padding(.horizontal, 22).padding(.vertical, 8).background(.background)
-            }
+                    Button {
+                        if isPrivate { opening = selected.versionId } else { recommend(selected) }
+                    } label: {
+                        if opening != nil { ProgressView().frame(maxWidth: .infinity) }
+                        else {
+                            Text(isPrivate ? L10n.ui("预览并推荐给本队") :
+                                    active == selected.versionId ? L10n.ui("已推荐") : L10n.ui("推荐给队友"))
+                                .font(.headline).frame(maxWidth: .infinity)
+                        }
+                    }.buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                        .disabled(offline || active == selected.versionId || loading)
+                        .accessibilityIdentifier("team.route.publish")
+                }
+                Text(offline ? L10n.ui("网络恢复后可发布线路") : isPrivate ?
+                     L10n.ui("仅本队可查看轨迹、标记和选中的照片，不公开发布。") :
+                     selected.coverage == "complete" ? L10n.ui("队友可自行决定是否跟随") : L10n.ui("仅覆盖部分路段，请留意轨迹中断处"))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }.padding(.horizontal, 22).padding(.vertical, 8).background(.background)
         }
-        .task(id: "\(search)-\(retry)") { await load() }
     }
 
     @ViewBuilder private func section(_ title: String, items: [HikingPublishedRoute]) -> some View {
         if !items.isEmpty {
+            let selectedVersion = selected?.versionId
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 7)
                 ForEach(items, id: \.versionId) { route in
@@ -299,11 +348,10 @@ struct TeamRouteChooser: View {
                             HikingTrailThumbnail(geometry: route.geometry, color: .outingGreen, size: CGSize(width: 72, height: 55))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(route.title).font(.headline)
-                                Text([RecordingRouteDistance.text(route.distanceM), route.ascentM.map { L10n.ui("爬升 {1} m", "\(Int($0.rounded()))") }, route.coverage == "complete" ? nil : L10n.ui("部分")]
-                                    .compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                                Text(summary(route)).font(.footnote).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            let checked = selected?.versionId == route.versionId
+                            let checked = selectedVersion == route.versionId
                             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                                 .font(.title3).foregroundStyle(checked ? Color.outingGreen : Color.secondary.opacity(0.35))
                         }.frame(minHeight: 78).contentShape(Rectangle())
@@ -314,39 +362,214 @@ struct TeamRouteChooser: View {
         }
     }
 
+    private func summary(_ item: HikingPublishedRoute) -> String {
+        var values = [RecordingRouteDistance.text(item.distanceM)]
+        if item.teamOnly == true { values.append(L10n.ui("仅本队")) }
+        if let start = item.startDistanceM { values.append(L10n.ui("距起点 ") + RecordingRouteDistance.text(start)) }
+        if let ascent = item.ascentM { values.append(L10n.ui("爬升 {1} m", "\(Int(ascent.rounded()))")) }
+        if item.coverage != "complete" { values.append(L10n.ui("部分")) }
+        return values.joined(separator: " · ")
+    }
+
+    private func open(_ id: String) async {
+        defer { if !Task.isCancelled { opening = nil } }
+        guard var item = selected, id == item.versionId else { return }
+        do {
+            if UUID(uuidString: id) != nil {
+                item = try await runtime.api.get("plan-live/library/\(id)/")
+                guard item.teamOnly == true else { throw ChatFailure.stale }
+            } else if let entry = entries[id] {
+                let owner = api.accountID
+                let files = HikingGPXFiles.library(owner: owner)
+                let source = try await HikingGPXFiles.open(files.original(entry), entry: entry)
+                let normalized = try await source.document.normalized(system: entry.system, routesOnly: source.document.tracks.isEmpty)
+                guard owner == api.accountID else { throw ChatFailure.stale }
+                let reference = try normalized.reference(name: entry.name, libraryID: entry.id)
+                item.geometry = reference.geometry
+                item.waypoints = (reference.markers ?? []).map {
+                    .init(id: UUID(), name: $0.name, lon: $0.coordinate.longitude, lat: $0.coordinate.latitude,
+                          category: "other", description: nil, photos: [])
+                }
+            }
+            try Task.checkCancellation()
+            _ = try TeamRouteUpload(item)
+            preview(item)
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    private func page(_ cursor: String?) async throws -> HikingPage<HikingPublishedRoute> {
+        if !query.isEmpty { return try await api.homeRoutes(query: query, limit: 30, cursor: cursor) }
+        if tab == .place, let destinationID { return try await api.routes(destination: destinationID, cursor: cursor) }
+        guard let center else { throw ChatMapError.location }
+        return try await api.nearbyRoutes(center: center, difficulty: "", maxDistance: nil,
+                                          maxDuration: nil, maxAscent: nil, cursor: cursor)
+    }
+
+    private func append(_ page: HikingPage<HikingPublishedRoute>) {
+        var seen = Set(routes.map(\.versionId))
+        if let current { seen.insert(current.versionId) }
+        routes += page.items.filter { eligible($0) && seen.insert($0.versionId).inserted }
+        cursor = page.nextCursor == cursor ? nil : page.nextCursor
+    }
+
+    private func eligible(_ item: HikingPublishedRoute) -> Bool {
+        item.demo != true && UUID(uuidString: item.versionId) != nil &&
+        ["complete", "partial"].contains(item.coverage) && item.distanceM > 0 &&
+        (item.geometryObject != nil || item.geometry?.hasValidReferenceGeometry == true)
+    }
+
+    private func loadMore() async {
+        defer { if !Task.isCancelled { more = false } }
+        guard let cursor else { return }
+        do {
+            let next = try await page(cursor)
+            try Task.checkCancellation()
+            append(next)
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
     private func load() async {
         loading = true
+        more = false
+        opening = nil
         problem = nil
-        saved = []
+        selectedID = nil
+        cursor = nil
+        current = nil
         routes = []
+        saved = []
+        downloads = []
+        entries = [:]
         defer { if !Task.isCancelled { loading = false } }
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        var found = Set<String>()
-        func keep(_ item: HikingPublishedRoute) -> Bool {
-            guard destinationID == nil || item.destinationId == destinationID,
-                  item.demo != true, UUID(uuidString: item.versionId) != nil,
-                  ["complete", "partial"].contains(item.coverage), item.distanceM > 0 else { return false }
-            return found.insert(item.versionId).inserted
-        }
-        downloads = HikingOfflineRouteStore.shared.packages(server: api.baseURL).map(\.route).filter {
-            (query.isEmpty || ($0.title + ($0.destinationName ?? "")).localizedCaseInsensitiveContains(query)) && keep($0)
-        }
         do {
             if !query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
-            if query.isEmpty {
-                let favorites = try? await api.favorites()
+            if recordingMode, query.isEmpty, let ref = recording.publishedReference, !recording.referenceReversed,
+               UUID(uuidString: ref.versionId) != nil {
+                let value = await api.routePreview(versionID: ref.versionId)
                 try Task.checkCancellation()
-                saved = (favorites?.items ?? []).filter(\.available).compactMap(\.route).filter(keep)
+                if let value, eligible(value) { current = value }
             }
-            let page: HikingPage<HikingPublishedRoute>
-            if query.isEmpty, let destinationID {
-                page = try await api.routes(destination: destinationID)
-            } else if query.isEmpty, let here = recording.reliableRecordingFix(at: Date()) {
-                page = try await api.nearbyRoutes(center: here.coordinate, difficulty: "", maxDistance: nil,
-                                                  maxDuration: nil, maxAscent: nil, cursor: nil)
-            } else { page = try await api.homeRoutes(query: query, limit: 30) }
+            if tab == .mine { try await loadLibrary(); return }
+            if tab == .nearby && query.isEmpty {
+                if let here = recording.reliableRecordingFix(at: Date()) { center = here.coordinate }
+                else {
+                    let fix = try await ChatLocationProbe().sample(forHome: true)
+                    try Task.checkCancellation()
+                    center = fix.coordinate
+                }
+            }
+            let result = try await page(nil)
             try Task.checkCancellation()
-            routes = page.items.filter(keep)
+            append(result)
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    private func loadLibrary() async throws {
+        guard let owner = api.accountID else { throw DestinationAPIError.signIn }
+        var seen = Set([current?.versionId].compactMap { $0 })
+        func keep(_ item: HikingPublishedRoute) -> Bool {
+            eligible(item) && (query.isEmpty || (item.title + (item.destinationName ?? "")).localizedCaseInsensitiveContains(query))
+                && seen.insert(item.versionId).inserted
+        }
+        let files = HikingGPXFiles.library(owner: owner)
+        let local = try await files.refreshedEntries()
+        try Task.checkCancellation()
+        let owned = try? await api.allOwnedRoutes()
+        try Task.checkCancellation()
+        guard owner == api.accountID else { throw ChatFailure.stale }
+        let index = HikingLibraryIndex(local: local, remote: owned ?? [], owner: owner, verified: owned != nil)
+        for entry in index.routes {
+            if let remote = index.owned[entry.id], remote.status == "published" {
+                if keep(remote.route) { routes.append(remote.route) }
+                continue
+            }
+            if let remote = index.owned[entry.id], !index.localIDs.contains(entry.id) {
+                guard remote.status == "withdrawn", !remote.operatorLocked, keep(remote.route) else { continue }
+                var item = remote.route
+                item.teamOnly = true
+                routes.append(item)
+                continue
+            }
+            guard index.localIDs.contains(entry.id), index.owned[entry.id]?.operatorLocked != true,
+                  query.isEmpty || entry.name.localizedCaseInsensitiveContains(query),
+                  let summary = entry.summary, summary.distance > 0 else { continue }
+            let key = "local-gpx-" + entry.id.uuidString
+            let lines = summary.samples.map { line in line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) } }
+            entries[key] = entry
+            routes.append(HikingPublishedRoute(id: key, versionId: key, versionNo: 1, title: entry.name, description: nil,
+                difficulty: "", distanceM: summary.distance, ascentM: summary.ascent, estimatedDurationS: nil,
+                coverage: lines.count > 1 ? "partial" : "complete", destinationId: nil, routeType: nil,
+                geometry: .preview(lines), demo: false, evidence: nil, teamOnly: true, assignmentOrigin: nil))
+        }
+        downloads = HikingOfflineRouteStore.shared.packages(server: api.baseURL).map(\.route).filter(keep)
+        var next: String?
+        var cursors = Set<String>()
+        repeat {
+            let favorites = try await api.favorites(cursor: next)
+            try Task.checkCancellation()
+            saved += favorites.items.filter(\.available).compactMap(\.route).filter(keep)
+            next = favorites.nextCursor
+            if let next, !cursors.insert(next).inserted { throw ChatFailure.stale }
+        } while next != nil
+        if owned == nil { problem = L10n.ui("部分线路暂未加载，请重试。") }
+    }
+}
+
+private struct TeamRoutePhotos: View {
+    let published: [Data]
+    let editing: Bool
+    @Binding var photos: [Data]
+    @Binding var importing: Bool
+    @Binding var problem: String?
+    @State private var picks: [PhotosPickerItem] = []
+    @State private var enlarged: UIImage?
+
+    var body: some View {
+        if editing {
+            HStack {
+                PhotosPicker(selection: $picks, maxSelectionCount: 3, matching: .images) {
+                    Label(L10n.ui("附带照片（可选，最多 3 张）"), systemImage: "photo.on.rectangle")
+                }.disabled(importing)
+                if importing { ProgressView() }
+                if !photos.isEmpty {
+                    Spacer()
+                    Button(L10n.ui("清除")) { picks = []; photos = [] }
+                }
+            }
+            .task(id: picks) {
+                guard !picks.isEmpty else { return }
+                importing = true
+                photos = []
+                defer { if !Task.isCancelled { importing = false } }
+                do {
+                    var selected: [Data] = []
+                    for pick in picks {
+                        guard let data = try await pick.loadTransferable(type: Data.self) else { throw ChatFailure.image }
+                        var jpeg = try await ChatMediaTransfer.jpeg(data, edge: 480)
+                        if jpeg.count > 155000 { jpeg = try await ChatMediaTransfer.jpeg(data, edge: 320) }
+                        selected.append(jpeg)
+                    }
+                    try Task.checkCancellation()
+                    photos = selected
+                } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            }
+            .onDisappear { importing = false }
+        }
+        let images = editing ? photos : published
+        if !images.isEmpty {
+            HStack {
+                ForEach(images.indices, id: \.self) { i in
+                    if let image = UIImage(data: images[i]) {
+                        Button { enlarged = image } label: {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: 86, height: 86)
+                                .clipShape(.rect(cornerRadius: 12))
+                        }.accessibilityLabel(L10n.ui("查看照片"))
+                    }
+                }
+            }
+            .sheet(isPresented: Binding(get: { enlarged != nil }, set: { if !$0 { enlarged = nil } })) {
+                if let enlarged { Image(uiImage: enlarged).resizable().scaledToFit().zoomable() }
+            }
+        }
     }
 }

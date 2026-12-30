@@ -93,9 +93,9 @@ struct LiveMapRecordingButton: View {
                 let planID: String?
                 if case .team(let id) = channel { planID = id } else { planID = nil }
                 try await session.prepareMapRecording(route: request == .free ? nil : route, planID: planID) { version in
-                    if planID != nil {
-                        return try await TrailTeamSession.verifiedRoute(version, destinationID: route?.destinationId,
-                                                                         api: runtime.destinationAPI)
+                    if let planID {
+                        if route?.teamOnly == true { return try await runtime.api.teamRoute(version, planID: planID) }
+                        return try await TrailTeamSession.verifiedRoute(version, api: runtime.destinationAPI)
                     }
                     return try await runtime.destinationAPI.routeForFollowing(versionID: version)
                 }

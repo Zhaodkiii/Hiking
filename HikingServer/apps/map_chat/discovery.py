@@ -94,7 +94,8 @@ def person_teams(viewer, destination_id, peers, hidden):
     Prefer the currently shared team, then a common team, then the most
     recent active team at this destination. Never enumerate future outings.
     """
-    from .trail import active_plans, available_routes, departure_day, trip_zone
+    from .trail import active_plans, departure_day, trip_zone
+    from .team_routes import TeamRecommendation, available_routes
 
     if not settings.IM_TRAIL_TEAMS or not settings.IM_TEAM_LIVE or not peers:
         return {}
@@ -146,7 +147,9 @@ def person_teams(viewer, destination_id, peers, hidden):
                                 (Q(application_expires_at=None) | Q(application_expires_at__gt=stamp))),
         user=viewer, plan_id__in={e.room.plan_id for e in chosen.values()},
     ).values_list("plan_id", "status"))
-    versions = {e.room.plan.route_version_id for e in chosen.values()} - {None}
+    ids = {e.room.plan_id: e.room.plan.route_version_id for e in chosen.values()}
+    ids.update(TeamRecommendation.objects.filter(plan_id__in=ids).values_list("plan_id", "version_id"))
+    versions = set(ids.values()) - {None}
     routes = dict(available_routes().filter(pk__in=versions).values_list("pk", "title")) if versions else {}
     result = {}
     for uid, e in chosen.items():
@@ -157,7 +160,7 @@ def person_teams(viewer, destination_id, peers, hidden):
                     status="member" if e.room_id in mine else applications.get(plan.pk, "available"))
         if (e.room_id, uid) in links:
             data.update(member_id=links[e.room_id, uid], room_id=str(e.room.uuid))
-        if plan.route_version_id in routes:
-            data["route_title"] = routes[plan.route_version_id]
+        if ids[plan.pk] in routes:
+            data["route_title"] = routes[ids[plan.pk]]
         result[uid] = data
     return result

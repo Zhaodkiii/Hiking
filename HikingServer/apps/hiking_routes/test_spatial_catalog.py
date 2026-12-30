@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import SocialIdentity
 from map_chat.models import Message, MessageFlag, Room
-from map_chat.trail import publishable_route
+from map_chat.team_routes import resolve
 
 from .models import Destination, DestinationBoundary, Route
 
@@ -48,7 +48,7 @@ class SpatialCatalogTests(TestCase):
                 response = self.client.get(BASE + path)
                 self.assertEqual(response.status_code, 200, response.content)
         with patch("hiking_routes.geo_store.GeoJSONField.from_db_value", side_effect=AssertionError("parsed route")):
-            self.assertEqual(publishable_route(version.uuid).pk, version.pk)
+            self.assertEqual(resolve(uuid=version.uuid).pk, version.pk)
 
     def test_inventory_visibility_changes_and_filtered_rooms(self):
         def manifest():

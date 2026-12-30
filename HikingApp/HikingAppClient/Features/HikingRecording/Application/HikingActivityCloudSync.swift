@@ -74,6 +74,7 @@ final class HikingActivityCloudSync: ObservableObject {
             return
         }
         recording.bindActivityOwner(context?.accountID ?? offlineOwner)
+        recording.broadcast.restoreTeamSharing(recording)
         defer { updatePendingCount() }
         guard let context else {
             // Offline launch with a remembered owner may record now and transfer only
@@ -103,6 +104,10 @@ final class HikingActivityCloudSync: ObservableObject {
         if preferences.bool(forKey: consentKey(accountID)) { applyConsent() }
         photoUploader = HikingPhotoUploader(
             context: context, store: store, canSyncAll: { [weak self] in self?.isEnabled == true },
+            teamDraft: { [weak recording] in
+                guard let recording, recording.broadcast.isTeam, recording.liveInteraction.team.sharing else { return nil }
+                return recording.liveRecordID
+            },
             wifiOnly: { [weak self] in self?.wifiOnly ?? true },
             changed: { [weak self] in
                 self?.recording?.broadcast.wake()

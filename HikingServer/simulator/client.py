@@ -82,7 +82,7 @@ class Mobile:
             "segments": [{"id": "segment-0", "start_reason": "start", "points": walker.points}],
         }
         files = {"track": gzip.compress(json.dumps(track).encode(), mtime=0), "markers": b"[]"}
-        payload = {"session": session}
+        payload = {"team_session": session} if walker.kind == "teammate" else {"session": session}
         for kind, data in files.items():
             payload[kind] = {
                 "size": len(data),

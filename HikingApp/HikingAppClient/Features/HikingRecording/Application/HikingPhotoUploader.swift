@@ -15,6 +15,7 @@ final class HikingPhotoUploader {
     private var running: [UUID: HikingPhotoTransfer] = [:]
     private var reconciling: Task<Void, Never>?
     private var stopped = false
+    private let teamDraft: () -> String?
     private let canSyncAll: () -> Bool
     private let wifiOnly: () -> Bool
     private let changed: () -> Void
@@ -24,11 +25,12 @@ final class HikingPhotoUploader {
     var waitingForNetwork: Bool { !connected || (wifiOnly() && !usesWiFi) }
 
     init(context: HikingOSSContext, store: HikingTrackStore, canSyncAll: @escaping () -> Bool,
-         wifiOnly: @escaping () -> Bool, changed: @escaping () -> Void, wake: @escaping () -> Void,
+         teamDraft: @escaping () -> String? = { nil }, wifiOnly: @escaping () -> Bool, changed: @escaping () -> Void, wake: @escaping () -> Void,
          completed: @escaping () async -> Void) {
         self.context = context
         self.store = store
         self.canSyncAll = canSyncAll
+        self.teamDraft = teamDraft
         self.wifiOnly = wifiOnly
         self.changed = changed
         self.wake = wake
@@ -74,7 +76,7 @@ final class HikingPhotoUploader {
 
     private func pending(runnable: Bool = false) throws -> [HikingPhotoTransfer] {
         guard try context.sourceAccount() == context.accountID else { throw HikingOSSFileError.accountChanged }
-        return try store.photoTransfers(owner: context.accountID, pendingOnly: true, runnable: runnable, consentOnly: !canSyncAll())
+        return try store.photoTransfers(owner: context.accountID, pendingOnly: true, runnable: runnable, consentOnly: !canSyncAll(), teamDraft: teamDraft())
     }
 
     func drain(ignoreBackoff: Bool = false) {
@@ -82,7 +84,7 @@ final class HikingPhotoUploader {
         scheduled?.cancel()
         for (id, item) in running {
             if (try? store.isPending(item, owner: context.accountID)) == false ||
-                (!canSyncAll() && (try? store.publicationSyncIDs(owner: context.accountID).contains(item.activity)) != true) {
+                (!canSyncAll() && teamDraft() != item.activity && (try? store.publicationSyncIDs(owner: context.accountID).contains(item.activity)) != true) {
                 transfers[id]?.cancel()
             }
         }
@@ -125,7 +127,7 @@ final class HikingPhotoUploader {
             try Task.checkCancellation()
             guard !stopped, try context.sourceAccount() == owner,
                   try store.isPending(transfer, owner: owner) else { throw CancellationError() }
-            if !canSyncAll(), try !store.publicationSyncIDs(owner: owner).contains(transfer.activity) {
+            if !canSyncAll(), teamDraft() != transfer.activity, try !store.publicationSyncIDs(owner: owner).contains(transfer.activity) {
                 throw CancellationError()
             }
         }

@@ -33,7 +33,7 @@ struct TeamPanelView: View {
         switch current {
         case .join: .height(432)
         case .details: live == nil ? .large : .height(400)
-        case .sharing: .height(404)
+        case .sharing: .height(510)
         case .route: .height(532)
         case .invite: .fraction(0.74)
         case .manage, .create, .edit, .chat: .large
@@ -129,6 +129,7 @@ struct TeamPanelView: View {
 }
 
 struct TeamDetailsView: View {
+    @Environment(\.destinationAPI) private var crewAPI
     let session: TrailTeamSession
     let value: PlanLiveSnapshot
     let recordingMode: Bool
@@ -270,8 +271,27 @@ struct TeamDetailsView: View {
                 .accessibilityIdentifier("team.sharing")
                 .disabled(!session.sharing && (session.starting || busy || session.offline))
                 .padding(.vertical, 15)
-                if session.sharing && recording.reliableRecordingFix(at: .now) == nil {
-                    Label(L10n.ui("定位较弱，等待有效位置"), systemImage: "location.slash").font(.footnote).foregroundStyle(.secondary)
+                if session.sharing {
+                    Label(session.positionStatus, systemImage: session.mapLocationReady ? "location.fill" : "clock")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 10)
+                }
+                Divider()
+                RecordingLiveShareToggle(live: recording.liveInteraction, teamOnly: true)
+                if let sync = recording.recordingCrew, sync.grant?.plan == value.id || sync.grant == nil {
+                    if sync.grant == nil && recording.broadcast.isTeam && session.sharing {
+                        Button(L10n.ui("允许本次同行回放")) {
+                            sync.enable(plan: value.id, look: TrailLook.local(crewAPI))
+                        }.accessibilityIdentifier("crew.enable")
+                        Text(L10n.ui("开启后，参与回放的队员可在 7 天内查看此后的轨迹、标记和装扮。照片另选，可随时撤回。"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if sync.enabled {
+                        if sync.active {
+                            Toggle(L10n.ui("同行回放包含标记照片"), isOn: Binding(
+                                get: { sync.grant?.photos == true }, set: { sync.includePhotos($0) }))
+                        }
+                        Button(L10n.ui("撤回本次同行回放"), role: .destructive) { sync.revoke() }
+                    }
+                    if sync.delayed { Text(L10n.ui("同步延迟，将自动重试")).font(.footnote) }
                 }
                 if value.isLeader {
                     Divider()
@@ -280,7 +300,7 @@ struct TeamDetailsView: View {
                 if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 if session.offline { Label(L10n.ui("网络中断，轨迹仍在记录"), systemImage: "wifi.slash").font(.footnote) }
                 DisclosureGroup(L10n.ui("共享规则")) {
-                    Text(L10n.ui("队内位置仅队友可见。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。"))
+                    Text(L10n.ui("本队成员可查看从起点开始的精确轨迹、参考线路、运动数据、标记和照片。关闭队内位置共享或退出队伍后停止。此操作不会公开发布线路。") + L10n.ui("队内位置仅队友可见。定位中断时，上次位置最多保留 5 分钟。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。"))
                         .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
                 }.font(.subheadline).padding(.vertical, 14)
             }.padding(.horizontal, 22)
@@ -369,7 +389,7 @@ struct TeamDetailsView: View {
             return session.expiredMemberIDs.contains(id) ? L10n.ui("位置已过期") : L10n.ui("未共享")
         }
         let age = now.timeIntervalSince(sample)
-        if age >= 120 { return L10n.ui("位置已过期") }
+        if age >= 120 { return L10n.ui("上次位置 · {1} 分钟前", "\(Int(age / 60))") }
         if age > 30 { return age < 60 ? L10n.ui("{1} 秒前", "\(Int(age))") : L10n.ui("1 分钟前") }
         guard let here = recording.reliableRecordingFix(at: now) else { return L10n.ui("刚刚更新") }
         let meters = here.distance(from: CLLocation(latitude: point.point.lat, longitude: point.point.lon))

@@ -7,6 +7,7 @@ struct HikingLivePeoplePanel: View {
     let live: RecordingLiveSession
     let profile: (LivePerson) -> Void
     let onDirect: (ChatRoom, OutingPerson?) -> Void
+    var reply: ((LivePerson) -> Void)? = nil
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,7 +44,7 @@ struct HikingLivePeoplePanel: View {
         .onChange(of: scene) { _, phase in
             if phase == .background { layer.dismiss() }
         }
-        .task(id: scene == .background ? nil : selected?.id) {
+        .task(id: scene == .background ? nil : selected?.hikeSessions) {
             guard scene != .background, let selected else { layer.hike.clear(); return }
             await layer.hike.watch(selected, api: runtime.destinationAPI)
         }
@@ -148,7 +149,13 @@ struct HikingLivePeoplePanel: View {
                     else if person.outing != nil && person.team == nil { Text(L10n.ui("独自徒步")) }
                     else { Text(person.area) }
                     Text("·")
-                    Text(person.sampledAt, style: .relative)
+                    if person.teamOnly {
+                        TimelineView(.periodic(from: .now, by: 5)) { tick in
+                            let age = max(0, Int(tick.date.timeIntervalSince(person.sampledAt)))
+                            Text(age < 60 ? L10n.ui("{1} 秒前", "\(age)") : L10n.ui("{1} 分钟前", "\(age / 60)"))
+                                .foregroundStyle(age > 75 ? Color.orange : .secondary)
+                        }
+                    } else { Text(person.sampledAt, style: .relative) }
                 }.font(.caption).foregroundStyle(.secondary)
             }.lineLimit(1)
             Spacer(minLength: 0)
@@ -167,7 +174,7 @@ struct HikingLivePeoplePanel: View {
                 if !marker.photos.isEmpty {
                     TabView {
                         ForEach(marker.photos, id: \.self) { id in
-                            LiveMarkerPhoto(session: person.id, file: id)
+                            LiveMarkerPhoto(session: layer.hike.sessionID?.uuidString.lowercased() ?? person.id, file: id)
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: marker.photos.count > 1 ? .always : .never))
@@ -181,7 +188,7 @@ struct HikingLivePeoplePanel: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if !person.isMine, layer.hike.selected == nil {
-                PersonActions(person: person, live: live, layer: layer, onDirect: onDirect)
+                PersonActions(person: person, live: live, layer: layer, onDirect: onDirect, reply: reply)
                     .id([person.id, person.team?.id ?? "", person.outing?.id ?? ""])
             }
         }

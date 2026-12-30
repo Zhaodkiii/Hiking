@@ -329,6 +329,8 @@ def edit(plan_uuid, user, values):
             raise APIError("CAPACITY_BELOW_OCCUPANCY", status_code=409)
         _validate_publishable(plan, now, future_meeting=False)
         if "route_version_id" in diff:
+            from map_chat.models import TeamRecommendation
+            TeamRecommendation.objects.filter(plan=plan).delete()
             plan.route_revision += 1
             plan.adopted = []
             _assert_current_route(plan)
@@ -644,6 +646,8 @@ def cancel_plan(plan, user, reason):
         previous = plan.lifecycle
         recipients = set(_member_recipients(plan)) | {plan.organizer_id}
         recipients.discard(user.pk)
+        from map_chat.models import TeamRecommendation
+        TeamRecommendation.objects.filter(plan=plan).delete()
         plan.lifecycle = Plan.Lifecycle.CANCELLED
         plan.join_state = Plan.JoinState.LOCKED
         plan.cancel_reason = reason

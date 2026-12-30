@@ -34,8 +34,17 @@ final class TrailTeamSession {
     private var lease: ChatSession?
     var sharing: Bool { lease != nil }
     private var uploadedUntil: Date?
+    private var lastAccepted: Date?
+    private(set) var delayed = false
+    var sessionID: UUID? { lease.flatMap { UUID(uuidString: $0.id) } }
+    var positionStatus: String {
+        if !sharing { return L10n.ui("已关闭") }
+        if offline { return L10n.ui("网络中断，等待重连") }
+        if delayed { return L10n.ui("位置更新延迟") }
+        return mapLocationReady ? L10n.ui("共享中") : L10n.ui("等待定位")
+    }
     var mapLocationReady: Bool {
-        sharing && (uploadedUntil ?? .distantPast) > Date().addingTimeInterval(offset)
+        sharing && !delayed && (uploadedUntil ?? .distantPast) > Date().addingTimeInterval(offset)
     }
 
     @ObservationIgnored private weak var runtime: ChatRuntime?
@@ -251,24 +260,24 @@ final class TrailTeamSession {
 
     /// Both publishing and adopting use the pinned version. The dashboard
     /// preview never authorizes a route, even when its polyline looks valid.
-    static func verifiedRoute(_ versionID: String, destinationID: String?,
+    func privateRoute(_ id: String, planID: String) async throws -> HikingPublishedRoute {
+        try await api.teamRoute(id, planID: planID)
+    }
+
+    static func verifiedRoute(_ versionID: String,
                               api: DestinationAPI) async throws -> HikingPublishedRoute {
         guard UUID(uuidString: versionID) != nil else { throw ChatFailure.stale }
         let loaded = try await api.routeForFollowing(versionID: versionID)
         try Task.checkCancellation()
-        try await validateRoute(loaded, versionID: versionID, destinationID: destinationID)
+        try await validateRoute(loaded, versionID: versionID)
         try Task.checkCancellation()
         return loaded
     }
 
-    @concurrent static func validateRoute(_ route: HikingPublishedRoute, versionID: String,
-                                          destinationID: String?) async throws {
+    @concurrent static func validateRoute(_ route: HikingPublishedRoute, versionID: String) async throws {
         guard let version = UUID(uuidString: versionID), version == UUID(uuidString: route.versionId),
               UUID(uuidString: route.id) != nil else {
             throw TrackStoreError(message: L10n.ui("线路版本已变更，请重新选择。"))
-        }
-        if let destinationID, destinationID.lowercased() != route.destinationId?.lowercased() {
-            throw TrackStoreError(message: L10n.ui("请选择队伍目的地的线路。"))
         }
         guard route.demo != true, ["complete", "partial"].contains(route.coverage) else {
             throw TrackStoreError(message: L10n.ui("请选择有轨迹覆盖信息的公开线路。"))
@@ -279,12 +288,12 @@ final class TrailTeamSession {
         }
     }
 
-    func act(_ action: String, targetId: String? = nil, routeVersionId: String? = nil) async throws {
+    func act(_ action: String, targetId: String? = nil, routeVersionId: String? = nil, privateRoute: TeamRouteUpload? = nil) async throws {
         guard let current = team else { throw ChatFailure.stale }
         if action == "publish" {
-            guard let runtime, let routeVersionId, current.isLeader, !offline else { throw ChatFailure.stale }
+            guard let runtime, (routeVersionId != nil) != (privateRoute != nil), current.isLeader, !offline else { throw ChatFailure.stale }
             let token = binding
-            _ = try await Self.verifiedRoute(routeVersionId, destinationID: current.destinationId, api: runtime.destinationAPI)
+            if let routeVersionId { _ = try await Self.verifiedRoute(routeVersionId, api: runtime.destinationAPI) }
             guard binding == token, team?.id == current.id, team?.isLeader == true,
                   team?.memberRevision == current.memberRevision, team?.itineraryRevision == current.itineraryRevision,
                   team?.routeRevision == current.routeRevision else {
@@ -298,6 +307,7 @@ final class TrailTeamSession {
         }
         let command = TrailTeamAction(action: action, targetId: targetId,
             routeVersionId: action == "publish" ? routeVersionId : nil,
+            privateRoute: action == "publish" ? privateRoute : nil,
             routeRevision: ["adopt", "publish", "clear"].contains(action) ? current.routeRevision : nil,
             expectedMemberRevision: current.memberRevision, expectedItineraryRevision: current.itineraryRevision)
         try await change(current, action: action, command: command)
@@ -367,11 +377,12 @@ final class TrailTeamSession {
                 notice = L10n.ui("本次组队将在 30 分钟内结束，可在队伍详情延长。")
             }
         }
+        if let lastAccepted, now.timeIntervalSince(lastAccepted) > 75, !delayed { delayed = true }
         if let uploadedUntil, uploadedUntil <= now { self.uploadedUntil = nil }
         // The recording clock ticks every second. Only reparse dates on a new
         // snapshot, not every time the recording view redraws.
         let expired = Set(mapPeople.lazy.filter {
-            $0.expiresAt <= now || now.timeIntervalSince($0.sampledAt) >= 120
+            $0.expiresAt <= now || now.timeIntervalSince($0.sampledAt) >= 300
         }.map(\.id))
         if !expired.isEmpty {
             expiredMemberIDs.formUnion(positions.filter { expired.contains($0.id) }.map(\.author.id))
@@ -396,7 +407,7 @@ final class TrailTeamSession {
                   CLLocationCoordinate2DIsValid(.init(latitude: $0.point.lat, longitude: $0.point.lon)),
                   let sample = try? ChatWire.date($0.sampledAt), let expiry = try? ChatWire.date($0.expiresAt)
             else { return false }
-            return expiry > now && (-10..<120).contains(now.timeIntervalSince(sample))
+            return expiry > now && (-10..<300).contains(now.timeIntervalSince(sample))
         }
     }
 
@@ -464,6 +475,7 @@ final class TrailTeamSession {
             throw CancellationError()
         }
         self.lease = lease
+        if let recorder { recorder.broadcast.restoreTeamSharing(recorder) }
         if defaultMapVisibility && current.isLeader {
             team?.mapEnabled = true
         }
@@ -472,7 +484,12 @@ final class TrailTeamSession {
         sendLocation()
     }
 
+    @ObservationIgnored weak var recorder: HikingRecordingSession?
+
     func stopSharing() {
+        if let recorder { recorder.broadcast.stopTeam(recorder) }
+        lastAccepted = nil
+        delayed = false
         uploadedUntil = nil
         if sharing, team?.isLeader == true {
             team?.mapEnabled = false
@@ -492,7 +509,7 @@ final class TrailTeamSession {
         let path = "teams/\(teamID)/live/\(lease.id)/"
         withdrawals[path] = Task { [weak self] in
             defer { self?.withdrawals[path] = nil }
-            let deadline = Date().addingTimeInterval(120)
+            let deadline = Date().addingTimeInterval(300)
             repeat {
                 do {
                     let _: ChatAck = try await client.delete(path)
@@ -500,7 +517,7 @@ final class TrailTeamSession {
                 } catch DestinationAPIError.http(404, _) { return }
                 catch {
                     if self?.runtime?.api.availability === client.availability, self?.notice == nil {
-                        self?.notice = L10n.ui("本机已停止共享，队友端旧位置最多保留 2 分钟。")
+                        self?.notice = L10n.ui("本机已停止共享，队友端旧位置最多保留 5 分钟。")
                     }
                 }
                 try? await Task.sleep(for: .seconds(5))
@@ -530,6 +547,8 @@ final class TrailTeamSession {
                 guard token == shareID else { return }
                 self.lease?.leaseUntil = result.leaseUntil
                 if result.accepted, team?.memberRevision == current.memberRevision {
+                    lastAccepted = sample.timestamp
+                    delayed = false
                     uploadedUntil = try? ChatWire.date(result.expiresAt)
                 }
             } catch {
@@ -581,7 +600,11 @@ final class TrailTeamSession {
             case "ROUTE_CHANGED", "MEMBERSHIP_CHANGED":
                 nextPoll = .distantPast
                 throw TeamError(L10n.ui("队伍信息已更新，请刷新后重试。"))
-            case "ROUTE_UNAVAILABLE": throw TeamError(L10n.ui("线路未公开、已更新或缺少有效轨迹，请重新选择已发布的线路。"))
+            case "ROUTE_UNAVAILABLE": throw TeamError(L10n.ui("线路已更新或不再可用，请刷新后重新选择。"))
+            case "INVALID_TEAM_TRACK", "INVALID_GEOMETRY": throw TeamError(L10n.ui("线路缺少有效轨迹，请选择其他线路。"))
+            case "INVALID_TEAM_PHOTO", "IMAGES_DISABLED": throw TeamError(L10n.ui("照片暂不可用，请移除照片后重试。"))
+            case "PAYLOAD_TOO_LARGE": throw TeamError(L10n.ui("线路文件过大，请减少轨迹点或照片。"))
+            case "TEAM_ROUTES_DISABLED": throw TeamError(L10n.ui("队伍线路推荐暂未开放。"))
             case "OUTSIDE_WINDOW": throw TeamError(L10n.ui("当前不在队伍共享时间内。"))
             case "SHARING_DISABLED": throw TeamError(L10n.ui("请先开启队内共享，等定位更新后再试。"))
             case "RATE_LIMITED": throw TeamError(L10n.ui("操作频繁，请稍后再试。"))

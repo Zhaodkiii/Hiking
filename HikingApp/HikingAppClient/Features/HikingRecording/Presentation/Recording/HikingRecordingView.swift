@@ -1004,7 +1004,8 @@ struct HikingRecordingView: View {
     }
 
     private func finishButton() -> some View {
-        RecordingFinishControl {
+        RecordingFinishControl(prepare: { session.recordingCrew?.warmup() },
+                               cancel: { session.recordingCrew?.cancelWarmup() }) {
             saveHike()
         }
     }
@@ -1100,7 +1101,9 @@ private struct RecordingCircle: View {
 }
 
 private struct RecordingFinishControl: View {
-    private static let holdDuration = 1.2
+    private static let holdDuration = 3.0
+    let prepare: () -> Void
+    let cancel: () -> Void
     let finish: () -> Void
     @Environment(\.scenePhase) private var scene
     @GestureState private var touching = false
@@ -1125,11 +1128,11 @@ private struct RecordingFinishControl: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.ui("结束并保存记录"))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { confirming = true }
+            .accessibilityAction { prepare(); confirming = true }
             .accessibilityIdentifier("recording.finish")
             .overlay(alignment: .top) {
                 if hint {
-                    Text(L10n.ui("长按结束记录")).font(.caption.bold()).fixedSize()
+                    Text(L10n.ui("长按 3 秒结束记录")).font(.caption.bold()).fixedSize()
                         .padding(8).background(.regularMaterial, in: Capsule())
                         .offset(y: -36).allowsHitTesting(false)
                 }
@@ -1148,14 +1151,15 @@ private struct RecordingFinishControl: View {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 finish()
             }
+            .onDisappear { if holding { cancel() } }
             .onChange(of: touching) {
-                if !touching { holding = false; cancelled = false }
+                if !touching { if holding { cancel() }; holding = false; cancelled = false }
             }
             .onChange(of: scene) {
-                if scene != .active { cancelled = touching; holding = false; hint = false }
+                if scene != .active { cancel(); cancelled = touching; holding = false; hint = false }
             }
             .alert(L10n.ui("结束本次记录？"), isPresented: $confirming) {
-                Button(L10n.ui("保持暂停"), role: .cancel) {}
+                Button(L10n.ui("保持暂停"), role: .cancel) { cancel() }
                 Button(L10n.ui("结束并保存"), action: finish)
             } message: { Text(L10n.ui("保存后将无法继续本次记录。")) }
     }
@@ -1168,14 +1172,16 @@ private struct RecordingFinishControl: View {
                 hint = false
                 let diameter = RecordingCircle.diameter
                 if Circle().path(in: CGRect(x: 0, y: 0, width: diameter, height: diameter)).contains(value.location) {
+                    if !holding { prepare() }
                     holding = true
                 } else {
+                    cancel()
                     cancelled = true
                     holding = false
                 }
             }
             .onEnded { _ in
-                if holding && !cancelled && !confirming { hint = true }
+                if holding && !cancelled && !confirming { cancel(); hint = true }
                 holding = false
                 cancelled = false
             }

@@ -32,6 +32,7 @@ nonisolated struct HikingReplayPath: Sendable {
     let trimmed: Bool
     // Total at 1x, including the summit and the closing shot.
     var duration: Double { min(45, max(8, 6 + 4.15 * sqrt(length / 1000))) }
+    var replayWalkDuration: Double { min(10.5, max(8, duration * 0.51)) }
     var summitFraction: Double? {
         guard let peak else { return nil }
         let fraction = peak.distance / length
@@ -41,6 +42,19 @@ nonisolated struct HikingReplayPath: Sendable {
     var closingDuration: Double { 2.25 }
     private var motionDuration: Double { duration - closingDuration - summitHold }
     private(set) var timeFractions: [Double] = []
+
+    // The automatic recap crosses the summit continuously. Preserve the original
+    // scrub/hold semantics for callers using position(at:) and seconds(at:).
+    func walkingProgress(at fraction: Double) -> Double {
+        let time = min(1, max(0, fraction)) * motionDuration
+        let cross = summitFraction.map { time >= seconds(at: $0) } ?? false
+        return position(at: time + (cross ? summitHold : 0)).progress
+    }
+
+    func walkingFraction(at progress: Double) -> Double {
+        let hold = progress > (summitFraction ?? 1) ? summitHold : 0
+        return (seconds(at: progress) - hold) / motionDuration
+    }
 
     // Invert the same time table for scrubbing so resuming never skips a section.
     func seconds(at progress: Double) -> Double {
@@ -151,7 +165,11 @@ nonisolated struct HikingReplayPath: Sendable {
             let climb = min(0.35, abs(slope) * (slope > 0 ? 0.009 : 0.004))
             let edge = min(fraction, 1 - fraction)
             let peakEase = summit.map { max(0, 1 - abs(fraction - $0) / 0.045) } ?? 0
-            total += 1 + climb + 1.5 * exp(-edge * 45) + peakEase
+            // Reserve time on both sides of bends, excluding discontinuous GPS segments.
+            let a = frame(at: max(0, fraction - 0.012))
+            let b = frame(at: min(1, fraction + 0.012))
+            let bend = a.part == b.part ? (1 - cos((b.bearing - a.bearing) * .pi / 180)) * 0.42 : 0
+            total += 1 + climb + 1.8 * exp(-edge * 45) + peakEase + bend
             times.append(total)
         }
         timeFractions = times.map { $0 / total }
