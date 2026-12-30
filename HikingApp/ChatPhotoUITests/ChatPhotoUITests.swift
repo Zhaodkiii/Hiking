@@ -48,6 +48,36 @@ nonisolated final class ChatPhotoUITests: XCTestCase {
         XCTAssertTrue(storage.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
+    @MainActor func testRecordingDrawerInitialPosition() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat-photo-ui-test", "-recording-zoom", "-recording-ready"]
+        app.launch()
+        let entry = app.buttons["live.recordHike"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+        let start = app.buttons["recording.start"]
+        XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        func capture(_ name: String) -> CGRect {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+            print("Drawer position", name, start.frame, app.frame)
+            return start.frame
+        }
+        let initial = capture("Initial")
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.71))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.90))
+        top.press(forDuration: 0.15, thenDragTo: bottom)
+        let compact = app.buttons["recording.drawer"]
+        XCTAssertTrue(compact.waitForExistence(timeout: 5))
+        compact.tap()
+        XCTAssertTrue(compact.waitForNonExistence(timeout: 5))
+        let restored = capture("Restored")
+        XCTAssertEqual(initial.midY, restored.midY, accuracy: 1)
+    }
+
     @MainActor func testRecordingMapRoundTrip() {
         continueAfterFailure = false
         let app = XCUIApplication()

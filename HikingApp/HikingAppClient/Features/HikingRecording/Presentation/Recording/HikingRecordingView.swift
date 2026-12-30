@@ -5,8 +5,21 @@ import UniformTypeIdentifiers
 import CoreLocation
 import MapKit
 
+extension HikingRecordingSession {
+    func startOrResumeFromButton() {
+        guard phase != .recording else { return }
+        // Read Core Location again on each tap, including after a Settings change.
+        guard recordingPermissions.step == .ready || (phase == .paused && usingTestTrack) else {
+            liveInteraction.present(.locationAccess(startRecording: true))
+            return
+        }
+        if phase == .paused { resume() } else { start() }
+    }
+}
+
 enum RecordingSheet: Identifiable {
     case activity, gps, permissions, history, routes, conditions, allWaypoints
+    case locationAccess(startRecording: Bool)
     case referenceDetail(HikingSavedRecord)
     case waypoint(HikingWaypoint)
     case waypointGroup(HikingWaypointGroup)
@@ -19,6 +32,7 @@ enum RecordingSheet: Identifiable {
         case .activity: "activity"
         case .gps: "gps"
         case .permissions: "permissions"
+        case .locationAccess: "locationAccess"
         case .history: "history"
         case .routes: "routes"
         case .conditions: "conditions"
@@ -32,14 +46,15 @@ enum RecordingSheet: Identifiable {
         }
     }
 
-    var isCompletion: Bool {
+    var usesFullScreenCover: Bool {
+        if case .locationAccess = self { return true }
         if case .completion = self { return true }
         return false
     }
 
     var usesRecordingAppearance: Bool {
         switch self {
-        case .waypoint, .waypointGroup, .allWaypoints, .completion, .place: false
+        case .waypoint, .waypointGroup, .allWaypoints, .completion, .place, .locationAccess: false
         default: true
         }
     }
@@ -73,18 +88,27 @@ enum HikingDrawer {
 
 // SwiftUI onAppear can run before the presenting full-screen cover has its final safe area.
 private struct RecordingPresentationReady: UIViewControllerRepresentable {
-    let ready: () -> Void
+    let ready: (CGFloat) -> Void
+    let insetChanged: (CGFloat) -> Void
 
     final class Observer: UIViewController {
-        var ready: (() -> Void)?
+        var ready: ((CGFloat) -> Void)?
+        var insetChanged: ((CGFloat) -> Void)?
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
+            if let window = view.window { insetChanged?(window.safeAreaInsets.bottom) }
+        }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            ready?()
+            ready?(view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom)
         }
     }
 
     func makeUIViewController(context: Context) -> Observer { Observer() }
-    func updateUIViewController(_ controller: Observer, context: Context) { controller.ready = ready }
+    func updateUIViewController(_ controller: Observer, context: Context) {
+        controller.ready = ready
+        controller.insetChanged = insetChanged
+    }
 }
 
 /// Only the overlay follows every drag sample. Moving MapKit's tracking margins
@@ -94,6 +118,12 @@ final class RecordingDrawerGeometry {
     private(set) var height: CGFloat = 0
     private(set) var mapHeight: CGFloat = 0
     @ObservationIgnored private var settle: Task<Void, Never>?
+
+    // SwiftUI may count the home indicator inside the sheet's content height
+    // while presenting. Normalize once for both the footer and map controls.
+    static func contentHeight(_ height: CGFloat, windowBottom: CGFloat, sheetBottom: CGFloat) -> CGFloat {
+        max(0, height - max(0, windowBottom - sheetBottom))
+    }
 
     func measure(_ value: CGFloat) {
         guard value > 0, abs(value - height) >= 1 else { return }
@@ -144,7 +174,6 @@ struct HikingRecordingView: View {
         session.usingTestTrack || (session.restoredOnLaunch && session.phase == .paused && !requestedRecoveryLocation)
     }
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
-    private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     @State private var detent = middle
     @State private var drawerDismissing = false
     @State private var drawerOpen = false
@@ -154,6 +183,7 @@ struct HikingRecordingView: View {
     @Environment(\.appFeedback) private var feedback
     #endif
     @State private var closing = false
+    @State private var startAfterPermissionsDismiss = false
     @State private var confirmClosePhoto = false
     @Environment(ChatRuntime.self) private var chatRuntime
     @Environment(\.destinationAPI) private var destinationAPI
@@ -183,7 +213,6 @@ struct HikingRecordingView: View {
     @State private var endAtCheckpoint = true
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
-    @AppStorage("hiking.recording.liveActivityNoticeSeen") private var liveActivityNoticeSeen = false
     @AppStorage("hiking.recording.screenOn") private var screenOn = false
 
     private var previewRecord: HikingSavedRecord? {
@@ -200,14 +229,16 @@ struct HikingRecordingView: View {
         }
         .environmentObject(session)
         .background {
-            RecordingPresentationReady {
+            RecordingPresentationReady { inset in
+                windowBottomInset = inset
                 guard !closing, !prepared else { return }
                 prepared = true
                 detent = HikingDrawer.preferred(for: session.phase)
                 updateDrawerVisibility()
+            } insetChanged: { inset in
+                if windowBottomInset != inset { windowBottomInset = inset }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { windowBottomInset = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
         .onAppear {
             updateMapMonitoring()
@@ -369,7 +400,7 @@ struct HikingRecordingView: View {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                 }.accessibilityLabel(L10n.ui("取消参考线路"))
             }
-            pill(L10n.ui("开始记录"), color: lime, labelColor: ink, id: "recording.start", action: start)
+            pill(L10n.ui("开始记录"), color: .trailPrimary, labelColor: .white, id: "recording.start", action: start)
         }.padding(.horizontal, 20)
     }
 
@@ -377,9 +408,8 @@ struct HikingRecordingView: View {
         GeometryReader { proxy in
             let compact = detent == Self.low
             let expanded = detent == .large
-            // A floating sheet may already sit above the home indicator. Apply only
-            // missing bottom clearance on the full-height sheet.
-            let missingInset = expanded ? max(0, windowBottomInset - proxy.safeAreaInsets.bottom) : 0
+            let contentHeight = RecordingDrawerGeometry.contentHeight(
+                proxy.size.height, windowBottom: windowBottomInset, sheetBottom: proxy.safeAreaInsets.bottom)
             Group {
                 if compact {
                     compactCard
@@ -392,15 +422,19 @@ struct HikingRecordingView: View {
                         expandedContent(expanded: expanded).padding(.horizontal, 22).padding(.top, 4)
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        footer.padding(.bottom, missingInset).background(.regularMaterial)
+                        footer.background {
+                            Rectangle().fill(.regularMaterial)
+                                .padding(.bottom, min(0, contentHeight - proxy.size.height))
+                        }
                     }
                 }
             }
             .padding(.top, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            if drawerOpen { drawer.measure(height) }
+            .frame(height: contentHeight, alignment: .top)
+            .onChange(of: contentHeight, initial: true) {
+                if drawerOpen { drawer.measure(contentHeight) }
+            }
         }
         .presentationDetents([Self.low, Self.middle, .large], selection: $detent)
         .presentationDragIndicator(.visible)
@@ -428,10 +462,10 @@ struct HikingRecordingView: View {
             }
         }
         #endif
-        .fullScreenCover(item: sheetBinding(for: host, completion: true), onDismiss: { sheetDismissed(from: host) }) { item in
+        .fullScreenCover(item: sheetBinding(for: host, fullScreen: true), onDismiss: { sheetDismissed(from: host) }) { item in
             sheetContent(item)
         }
-        .sheet(item: sheetBinding(for: host, completion: false), onDismiss: { sheetDismissed(from: host) }) { item in
+        .sheet(item: sheetBinding(for: host, fullScreen: false), onDismiss: { sheetDismissed(from: host) }) { item in
             sheetContent(item)
                 .presentationCornerRadius(item.usesRecordingAppearance ? 26 : nil)
                 .preferredColorScheme(item.usesRecordingAppearance ? .light : nil)
@@ -480,14 +514,14 @@ struct HikingRecordingView: View {
         }
     }
 
-    private func sheetBinding(for host: RecordingSheetPresentation.Host, completion: Bool) -> Binding<RecordingSheet?> {
+    private func sheetBinding(for host: RecordingSheetPresentation.Host, fullScreen: Bool) -> Binding<RecordingSheet?> {
         Binding {
             guard let presentation = live.sheetPresentation,
-                  presentation.host == host, presentation.sheet.isCompletion == completion, !presentation.isDismissing else { return nil }
+                  presentation.host == host, presentation.sheet.usesFullScreenCover == fullScreen, !presentation.isDismissing else { return nil }
             return presentation.sheet
         } set: { item in
             if item == nil, live.sheetPresentation?.host == host,
-               live.sheetPresentation?.sheet.isCompletion == completion { live.dismissSheet() }
+               live.sheetPresentation?.sheet.usesFullScreenCover == fullScreen { live.dismissSheet() }
         }
     }
 
@@ -496,6 +530,11 @@ struct HikingRecordingView: View {
         let deferredDetent = drawerDetentAfterSheet
         drawerDetentAfterSheet = nil
         switch item {
+        case .permissions:
+            if startAfterPermissionsDismiss {
+                startAfterPermissionsDismiss = false
+                startOrResume()
+            }
         case .conditions:
             draftWaypoint = nil
         case .waypoint, .waypointGroup, .allWaypoints:
@@ -629,7 +668,7 @@ struct HikingRecordingView: View {
             .accessibilityHint(L10n.ui("展开记录面板"))
             .accessibilityIdentifier("recording.drawer")
             if session.phase == .ready {
-                pill(L10n.ui("开始"), color: lime, labelColor: ink, id: "recording.start", action: start)
+                pill(L10n.ui("开始"), color: .trailPrimary, labelColor: .white, id: "recording.start", action: start)
                     .frame(width: 82)
             }
         }
@@ -667,7 +706,7 @@ struct HikingRecordingView: View {
                 }.accessibilityLabel(L10n.ui("取消参考线路"))
             }
             HStack {
-                pill(L10n.ui("本地线路详情"), color: lime, labelColor: ink, id: "recording.referenceDetail") { live.present(.referenceDetail(record)) }
+                pill(L10n.ui("本地线路详情"), color: .trailPrimary, labelColor: .white, id: "recording.referenceDetail") { live.present(.referenceDetail(record)) }
                 pill(L10n.ui("开始"), color: Color(white: 0.93), labelColor: ink, id: "recording.start", action: start)
             }
         }.padding(.horizontal, 18)
@@ -772,7 +811,9 @@ struct HikingRecordingView: View {
                     row("figure.hiking", L10n.ui("活动类型"), L10n.ui(session.activity)) { live.present(.activity) }
                     row("map", L10n.ui("参考线路"), session.publishedReference?.title ?? previewRecord.map { L10n.ui($0.activity) } ?? L10n.ui("选择")) { live.present(.routes) }
                     if expanded {
-                        row("location.shield", L10n.ui("记录权限"), "") { live.present(.permissions) }
+                        row("location.shield", L10n.ui("记录权限"), "") {
+                            live.present(session.recordingPermissions.canStart ? .permissions : .locationAccess(startRecording: false))
+                        }
                         row("clock.arrow.circlepath", L10n.ui("本地徒步记录"), "\(session.records.count)") { live.present(.history) }
                         Toggle(L10n.ui("记录时保持亮屏"), isOn: $screenOn).padding(.vertical, 6)
                         Toggle(L10n.ui("本次定位诊断"), isOn: $session.recordsDiagnostics)
@@ -854,7 +895,7 @@ struct HikingRecordingView: View {
 
     @ViewBuilder private var footer: some View {
         if !session.canResume {
-            pill(L10n.ui("开始"), color: lime, labelColor: ink, id: "recording.start", action: start)
+            pill(L10n.ui("开始"), color: .trailPrimary, labelColor: .white, id: "recording.start", action: start)
                 .padding(.horizontal, 18).padding(.vertical, 6)
         } else {
             HStack(spacing: 8) {
@@ -886,8 +927,8 @@ struct HikingRecordingView: View {
                 }.accessibilityLabel(L10n.ui("更多操作"))
                 HStack(spacing: 32) {
                     if session.phase == .paused {
-                        Button(action: session.resume) {
-                            RecordingCircle(symbol: "play.fill", color: Color(red: 0, green: 0.58, blue: 0.20))
+                        Button(action: startOrResume) {
+                            RecordingCircle(symbol: "play.fill", color: Color.trailPrimary)
                         }
                         .accessibilityLabel(L10n.ui("继续记录"))
                         .accessibilityIdentifier("recording.resume")
@@ -911,11 +952,12 @@ struct HikingRecordingView: View {
 
     private func start() {
         guard session.phase == .ready else { return }
-        if session.recordingPermissions.needsReview(noticeSeen: liveActivityNoticeSeen) {
-            live.present(.permissions)
-        } else {
-            session.start()
-        }
+        startOrResume()
+    }
+
+    private func startOrResume() {
+        guard scene == .active, !closing else { return }
+        session.startOrResumeFromButton()
     }
 
     private func pill(_ title: String, color: Color? = nil, labelColor: Color = .white, id: String, action: @escaping () -> Void) -> some View {
@@ -945,16 +987,22 @@ struct HikingRecordingView: View {
             HikingWaypointClusterList(waypoints: session.waypoints, title: L10n.ui("沿途标记")).presentationDetents([.medium, .large])
         case .activity:
             TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
-        case .permissions:
-            RecordingPermissionSheet(session: session, lime: lime, ink: ink) {
+        case .locationAccess(let startRecording):
+            RecordingLocationAccessSheet(session: session, ink: ink, close: live.dismissSheet) {
+                guard !closing, live.sheetPresentation?.isDismissing == false,
+                      session.recordingPermissions.canStart else { return }
+                if startRecording { startOrResume() }
                 live.dismissSheet()
-            } start: {
-                guard session.phase == .ready, scene == .active else { return }
-                let current = session.recordingPermissions
-                guard current.canStart else { return }
-                if current.liveActivities == false { liveActivityNoticeSeen = true }
-                session.start()
-                if session.phase == .recording { live.dismissSheet() }
+            }
+        case .permissions:
+            RecordingPermissionSheet(session: session, ink: ink, close: live.dismissSheet) {
+                if session.recordingPermissions.canStart {
+                    startOrResume()
+                    if session.phase == .recording { live.dismissSheet() }
+                } else {
+                    startAfterPermissionsDismiss = true
+                    live.dismissSheet()
+                }
             }
         case .gps:
             VStack(spacing: 18) {
@@ -1080,7 +1128,8 @@ private struct TrailActivityPicker: View {
                 dismiss()
             } label: {
                 Text(L10n.ui("保存")).font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                    .background(draft == selection ? Color(white: 0.94) : Color(red: 0.57, green: 1, blue: 0.43), in: Capsule())
+                    .foregroundStyle(draft == selection ? Color.secondary : Color.white)
+                    .background(draft == selection ? Color(white: 0.94) : Color.trailPrimary, in: Capsule())
             }.disabled(draft == selection)
         }.buttonStyle(.plain).padding(24).preferredColorScheme(.light)
     }

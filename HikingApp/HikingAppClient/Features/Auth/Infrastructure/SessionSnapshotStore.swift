@@ -34,6 +34,14 @@ actor SessionSnapshotStore {
         self.logger = logger
     }
 
+    /// Local draft scope only. Never use a snapshot to authorize network requests.
+    nonisolated static func recordingOwner() -> Int64? {
+        guard let data = UserDefaults.standard.data(forKey: Keys.currentSession),
+              let snapshot = try? JSONDecoder.default.decode(UserSession.self, from: data),
+              !snapshot.isDeviceAccount, snapshot.accountID > 0 else { return nil }
+        return snapshot.accountID
+    }
+
     func load() -> UserSession? {
         guard let data = userDefaults.data(forKey: Keys.currentSession) else {
             logger.debug("会话快照：UserDefaults 无键 \(Keys.currentSession)", module: .auth)

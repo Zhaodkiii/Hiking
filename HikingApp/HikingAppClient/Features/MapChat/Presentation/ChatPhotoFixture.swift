@@ -45,7 +45,7 @@ enum ChatPhotoFixture {
 
 struct ChatPhotoTestScreen: View {
     nonisolated private final class TestLocation: CLLocationManager {
-        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedAlways }
         override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
@@ -105,7 +105,7 @@ struct ChatPhotoTestScreen: View {
                     let record = HikingRecordingSession(locationManager: TestLocation(),
                         storeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
                     client.imageOffline = true
-                    record.start()
+                    if !ProcessInfo.processInfo.arguments.contains("-recording-ready") { record.start() }
                     if !testZoom {
                         try await record.liveInteraction.enter(ChatDiscovery(roomId: room.id, destinationId: "park",
                             title: room.title, region: "", state: "open", match: "inside"), runtime: client)

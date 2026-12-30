@@ -4,7 +4,7 @@ import XCTest
 
 nonisolated final class HikingRecordingRouteTests: XCTestCase {
     nonisolated private final class Locations: CLLocationManager {
-        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedAlways }
         override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}

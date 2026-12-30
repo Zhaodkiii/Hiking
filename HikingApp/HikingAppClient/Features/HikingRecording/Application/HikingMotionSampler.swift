@@ -1,3 +1,4 @@
+import Combine
 import CoreMotion
 import Foundation
 
@@ -56,21 +57,29 @@ final class HikingMotionSampler {
             }
         }
         if CMAltimeter.isRelativeAltitudeAvailable(), Self.canStart(CMAltimeter.authorizationStatus()) {
-            altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, error in
-                guard error == nil, let data else { return }
-                let height = data.relativeAltitude.doubleValue
-                let date = Date().addingTimeInterval(data.timestamp - ProcessInfo.processInfo.systemUptime)
-                Task { @MainActor [weak self] in
-                    self?.timeline.record(relativeAltitude: height, at: date)
-                }
-            }
+            altimeter.startRelativeAltitudeUpdates(to: .main, withHandler: Self.altitudeHandler { [weak self] height, date in
+                self?.timeline.record(relativeAltitude: height, at: date)
+            })
         }
         #endif
     }
 
     #if os(iOS) && !targetEnvironment(macCatalyst)
-    private static func canStart(_ status: CMAuthorizationStatus) -> Bool {
-        status == .authorized || status == .notDetermined
+    // Core Motion may deliver a denial on com.apple.CoreMotion.tcc even
+    // when .main was requested. Only hop to MainActor for valid samples.
+    nonisolated static func altitudeHandler(
+        _ receive: @escaping @MainActor @Sendable (Double, Date) -> Void
+    ) -> @Sendable (CMAltitudeData?, Error?) -> Void {
+        { data, error in
+            guard error == nil, let data else { return }
+            let height = data.relativeAltitude.doubleValue
+            let date = Date().addingTimeInterval(data.timestamp - ProcessInfo.processInfo.systemUptime)
+            Task { @MainActor in receive(height, date) }
+        }
+    }
+
+    static func canStart(_ status: CMAuthorizationStatus) -> Bool {
+        status == .authorized
     }
 
     isolated deinit {
@@ -86,4 +95,62 @@ final class HikingMotionSampler {
         }
         return result
     }
+}
+
+/// Permission requests belong to the explicit button, never the recording timer.
+@MainActor
+final class RecordingMotionAccess: ObservableObject {
+    enum Status { case unavailable, requestable, denied, allowed }
+    @Published private(set) var status: Status = .unavailable
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    private let pedometer = CMPedometer()
+    private let altimeter = CMAltimeter()
+    private var requesting = false
+
+    init() { refresh() }
+
+    func refresh() {
+        let grant: CMAuthorizationStatus
+        if CMPedometer.isStepCountingAvailable() {
+            grant = CMPedometer.authorizationStatus()
+        } else if CMAltimeter.isRelativeAltitudeAvailable() {
+            grant = CMAltimeter.authorizationStatus()
+        } else { return }
+        switch grant {
+        case .authorized: status = .allowed
+        case .notDetermined: status = .requestable
+        case .denied: status = .denied
+        default: status = .unavailable
+        }
+        if requesting && grant != .notDetermined { stop() }
+    }
+
+    func request() {
+        guard !requesting, status == .requestable else { return }
+        requesting = true
+        // Discard the probe. The recording session owns all actual samples.
+        let done: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.stop()
+                self?.refresh()
+            }
+        }
+        if CMPedometer.isStepCountingAvailable() {
+            pedometer.startUpdates(from: Date()) { @Sendable _, _ in done() }
+        } else {
+            altimeter.startRelativeAltitudeUpdates(to: .main) { @Sendable _, _ in done() }
+        }
+    }
+
+    func stop() {
+        guard requesting else { return }
+        requesting = false
+        pedometer.stopUpdates()
+        altimeter.stopRelativeAltitudeUpdates()
+    }
+    #else
+    func request() {}
+    func refresh() {}
+    func stop() {}
+    #endif
 }

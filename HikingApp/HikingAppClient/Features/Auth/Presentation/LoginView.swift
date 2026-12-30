@@ -293,7 +293,7 @@ private struct LoginInitialLegalPromptContent: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color(red: 0.04, green: 0.36, blue: 0.26))
+                        .background(Color.trailPrimary)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)

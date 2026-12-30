@@ -3,6 +3,9 @@ import MapKit
 import SceneKit
 import SwiftUI
 
+private let fallbackMarker = UIImage(systemName: "person.crop.circle.fill")?
+    .withTintColor(UIColor(Color.trailPrimary), renderingMode: .alwaysOriginal)
+
 struct LivePerson: Identifiable {
     let id: String // 本次共享会话 ID，非跨房间用户 ID
     let author: ChatAuthor
@@ -25,7 +28,7 @@ struct LivePerson: Identifiable {
         return TrailLook.presets[index]
     }
 
-    @MainActor var hiker: UIImage? { PlazaScene.mapMarker(for: outfit) ?? UIImage(named: "LiveHiker") }
+    @MainActor var hiker: UIImage? { PlazaScene.mapMarker(for: outfit) ?? fallbackMarker }
 }
 
 final class LivePersonPin: NSObject, MKAnnotation {
@@ -82,7 +85,7 @@ final class LiveAvatarView: MKAnnotationView {
         // Reserve a fixed hit area, using a cached still except for the selection.
         let animated = selected && window != nil && !UIAccessibility.isReduceMotionEnabled
         let side: CGFloat = selected ? 74 : 52
-        image = animated ? nil : (PlazaScene.mapMarker(for: look) ?? UIImage(named: "LiveHiker"))
+        image = animated ? nil : (PlazaScene.mapMarker(for: look) ?? fallbackMarker)
         bounds.size = CGSize(width: side, height: side)
         centerOffset = CGPoint(x: 0, y: -side * 0.415)
         let width: CGFloat = selected ? 54 : 26
@@ -142,8 +145,8 @@ final class PeopleClusterView: MKAnnotationView {
         let text = label.size(withAttributes: attributes)
         let width = max(65, ceil(text.width) + 18)
         let size = CGSize(width: width, height: 68)
-        let left = PlazaScene.mapMarker(for: TrailLook.presets[0]) ?? UIImage(named: "LiveHiker")
-        let right = PlazaScene.mapMarker(for: TrailLook.presets[1]) ?? UIImage(named: "LiveHiker")
+        let left = PlazaScene.mapMarker(for: TrailLook.presets[0]) ?? fallbackMarker
+        let right = PlazaScene.mapMarker(for: TrailLook.presets[1]) ?? fallbackMarker
         image = UIGraphicsImageRenderer(size: size).image { context in
             let mid = width / 2
             left?.draw(in: CGRect(x: mid - 34, y: 23, width: 44, height: 44))

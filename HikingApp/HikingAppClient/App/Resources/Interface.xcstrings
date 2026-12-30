@@ -1,6 +1,384 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "运动与健身": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motion & Fitness"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运动与健身"
+          }
+        }
+      }
+    },
+    "去授权": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去授权"
+          }
+        }
+      }
+    },
+    "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "During recording, step counts and relative altitude from the barometer help reduce GPS drift and estimate elevation gain. You can still record with GPS if you decline."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。"
+          }
+        }
+      }
+    },
+    "请将定位权限设为「始终允许」后再记录。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set location access to Always before recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将定位权限设为「始终允许」后再记录。"
+          }
+        }
+      }
+    },
+    "后台定位已开启": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background location is on"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台定位已开启"
+          }
+        }
+      }
+    },
+    "锁屏查看耗时和里程，可选。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional time and distance on your Lock Screen."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁屏查看耗时和里程，可选。"
+          }
+        }
+      }
+    },
+    "仅在记录时采集轨迹，暂停或结束后停止。强制退出可能中断记录。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Track points are collected only while recording. Pausing or ending stops collection. Force quitting can interrupt recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在记录时采集轨迹，暂停或结束后停止。强制退出可能中断记录。"
+          }
+        }
+      }
+    },
+    "定位权限已设为「始终允许」。锁屏或切换应用后，也能继续记录徒步轨迹。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location access is set to Always. Recording can continue when you lock the screen or switch apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定位权限已设为「始终允许」。锁屏或切换应用后，也能继续记录徒步轨迹。"
+          }
+        }
+      }
+    },
+    "后台 App 刷新受限，系统可能无法唤醒应用。请检查系统设置和低电量模式。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background App Refresh is restricted. iOS may not wake the app. Check Settings and Low Power Mode."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台 App 刷新受限，系统可能无法唤醒应用。请检查系统设置和低电量模式。"
+          }
+        }
+      }
+    },
+    "中断后自动续记": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-resume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中断后自动续记"
+          }
+        }
+      }
+    },
+    "若系统终止应用，位置显著变化时可尝试恢复记录。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If iOS stops the app, a significant location change may restart recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "若系统终止应用，位置显著变化时可尝试恢复记录。"
+          }
+        }
+      }
+    },
+    "开启自动续记并授权「始终允许」后，仅在记录期间监听显著位置变化。若系统中断记录，应用可能在两小时内被唤醒并从新轨迹段继续。暂停或结束后停止监听。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With auto-resume and Always access, significant location changes are monitored only during recording. If iOS interrupts recording, the app may wake within two hours and start a new segment. Monitoring stops when you pause or finish."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启自动续记并授权「始终允许」后，仅在记录期间监听显著位置变化。若系统中断记录，应用可能在两小时内被唤醒并从新轨迹段继续。暂停或结束后停止监听。"
+          }
+        }
+      }
+    },
+    "后台定位权限": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台定位权限"
+          }
+        }
+      }
+    },
+    "快速设置": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速设置"
+          }
+        }
+      }
+    },
+    "位置信息使用说明": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How we use your location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置信息使用说明"
+          }
+        }
+      }
+    },
+    "用你的位置在地图上标出起点，并记录沿途轨迹。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your location marks the start on the map and traces your hike."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用你的位置在地图上标出起点，并记录沿途轨迹。"
+          }
+        }
+      }
+    },
+    "定位权限未开启": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location access is off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定位权限未开启"
+          }
+        }
+      }
+    },
+    "请到系统设置中打开「位置」，允许「在路上」访问你的位置。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Location in Settings and allow OnTrail to access your location."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请到系统设置中打开「位置」，允许「在路上」访问你的位置。"
+          }
+        }
+      }
+    },
+    "暂停或结束后停止采集轨迹。强制退出会中断记录。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracking stops when you pause or finish. Force quitting interrupts recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停或结束后停止采集轨迹。强制退出会中断记录。"
+          }
+        }
+      }
+    },
+    "请在系统设置的「位置」中选择「始终允许」，再返回继续。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Settings, open Location, choose Always, then return to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在系统设置的「位置」中选择「始终允许」，再返回继续。"
+          }
+        }
+      }
+    },
+    "请选择「始终允许」，锁屏或切换应用时也能记录徒步轨迹。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Always to keep recording when you lock the screen or switch apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择「始终允许」，锁屏或切换应用时也能记录徒步轨迹。"
+          }
+        }
+      }
+    },
     "附近标记": {
       "generatesSymbol": false,
       "extractionState": "manual",

@@ -7,7 +7,7 @@ import zlib
 
 nonisolated final class HikingRecordingSessionTests: XCTestCase {
     nonisolated private final class TestLocations: CLLocationManager {
-        var permission = CLAuthorizationStatus.authorizedWhenInUse
+        var permission = CLAuthorizationStatus.authorizedAlways
         override var authorizationStatus: CLAuthorizationStatus { permission }
         override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
         override func startUpdatingLocation() {}
@@ -186,7 +186,7 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         manager.permission = .denied
         session.start()
         XCTAssertEqual(HikingDrawer.preferred(for: session.phase), HikingDrawer.standard)
-        manager.permission = .authorizedWhenInUse
+        manager.permission = .authorizedAlways
         session.start()
         XCTAssertEqual(HikingDrawer.preferred(for: session.phase), HikingDrawer.mini)
         session.pause()

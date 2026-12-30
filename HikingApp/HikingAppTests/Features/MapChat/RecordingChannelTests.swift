@@ -6,7 +6,7 @@ import XCTest
 
 nonisolated final class RecordingChannelTests: XCTestCase {
     nonisolated private final class FixSource: CLLocationManager {
-        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedAlways }
         override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
@@ -122,6 +122,15 @@ nonisolated final class RecordingChannelTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor func testDrawerKeepsFooterAndMapStableWhileSafeAreaSettles() {
+        let height = RecordingDrawerGeometry.contentHeight
+        XCTAssertEqual(height(264, 34, 0), 230)
+        XCTAssertEqual(height(252, 34, 12), 230)
+        XCTAssertEqual(height(230, 34, 34), 230)
+        XCTAssertEqual(height(230, 0, 0), 230)
+        XCTAssertEqual(height(0, 34, 0), 0)
+    }
+
     @MainActor func testDrawerDragMovesControlsBeforeReframingMap() async throws {
         let geometry = RecordingDrawerGeometry()
         geometry.measure(94)

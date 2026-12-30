@@ -7,6 +7,7 @@
 "NSPhotoLibraryUsageDescription" = "Allow photo library access to choose photos and videos for preview and editing.";
 "NSPhotoLibraryAddUsageDescription" = "Allow saving to Photos so captured and edited media can be stored on this device.";
 "NSMotionUsageDescription" = "During recording, OnTrail uses step counts and relative altitude to reduce GPS drift and estimate elevation gain. You can still record using GPS alone.";
-"NSLocationWhenInUseUsageDescription" = "OnTrail uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device by default. You can choose to back them up after signing in.";
+"NSLocationWhenInUseUsageDescription" = "Show your location on the map and record your hike, including when you lock your screen.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Record your route while you hike, even when the screen is locked or you switch apps. If auto-resume is enabled, a location change may restart interrupted recording. Tracking stops when you pause or finish.";
 "NSHealthShareUsageDescription" = "OnTrail reads workout types, distances, and GPS routes from Health so you can choose a route to save on this device.";
 "NSHealthUpdateUsageDescription" = "OnTrail saves imported routes on this device without adding or changing data in Health.";

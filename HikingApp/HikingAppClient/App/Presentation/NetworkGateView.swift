@@ -7,7 +7,7 @@ struct NetworkGateView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var pine: Color { Color(red: 0.04, green: 0.36, blue: 0.26) }
+    private var pine: Color { Color.trailPrimary }
 
     var body: some View {
         GeometryReader { proxy in

@@ -6,7 +6,7 @@ import XCTest
 /// Opt-in test using a dedicated test account, local Django and the development OSS prefix.
 nonisolated final class HikingCloudSyncEndToEndTests: XCTestCase {
     nonisolated private final class Locations: CLLocationManager {
-        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedAlways }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
     }

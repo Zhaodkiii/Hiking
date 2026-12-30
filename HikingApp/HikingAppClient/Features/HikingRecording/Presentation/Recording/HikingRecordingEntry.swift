@@ -31,8 +31,8 @@ struct HikingRecordingEntry: View {
                         Image(systemName: "figure.hiking")
                             .font(.title2.bold())
                             .frame(width: 48, height: 48)
-                            .foregroundStyle(.black)
-                            .background(Color(red: 0.57, green: 1, blue: 0.43), in: Circle())
+                            .foregroundStyle(.white)
+                            .background(Color.trailPrimary, in: Circle())
                         VStack(alignment: .leading, spacing: 4) {
                             Text(session.canResume ? L10n.ui("返回当前活动") : L10n.ui("进入记录地图"))
                                 .font(.headline)

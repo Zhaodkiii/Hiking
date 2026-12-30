@@ -1,8 +1,27 @@
 import XCTest
+import CoreMotion
 import CoreLocation
 @testable import HikingApp
 
 nonisolated final class HikingMotionSamplerTests: XCTestCase {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @MainActor func testMotionDenialOffMainQueueDoesNotDeliverAltitude() async {
+        let handler = HikingMotionSampler.altitudeHandler { _, _ in
+            XCTFail("Denied motion access must not supply altitude")
+        }
+        await withCheckedContinuation { continuation in
+            DispatchQueue(label: "test.motion.denial").async {
+                handler(nil, NSError(domain: "CMErrorDomain", code: 105))
+                continuation.resume()
+            }
+        }
+        XCTAssertFalse(HikingMotionSampler.canStart(.notDetermined))
+        XCTAssertFalse(HikingMotionSampler.canStart(.restricted))
+        XCTAssertFalse(HikingMotionSampler.canStart(.denied))
+        XCTAssertTrue(HikingMotionSampler.canStart(.authorized))
+    }
+    #endif
+
     @MainActor func testDelayedBatchUsesOnlyRecentSensorDataAtFixTime() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         var timeline = HikingMotionTimeline(start: start)

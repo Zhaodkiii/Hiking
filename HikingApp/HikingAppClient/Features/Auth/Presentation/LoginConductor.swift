@@ -108,7 +108,7 @@ struct PhoneLoginView: View {
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color(red: 0.04, green: 0.36, blue: 0.26), in: Capsule())
+                .background(Color.trailPrimary, in: Capsule())
             }
             .buttonStyle(.plain)
             .opacity(phoneIsLikelyValid ? 1 : 0.48)
@@ -202,7 +202,7 @@ struct EmailLoginView: View {
                     Text(L10n.text("auth.phone.send_otp")).font(.headline)
                 }
                 .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color(red: 0.04, green: 0.36, blue: 0.26), in: Capsule())
+                .background(Color.trailPrimary, in: Capsule())
             }.buttonStyle(.plain).opacity(valid ? 1 : 0.48).disabled(!valid || sending)
         }
         .onAppear { focused = true }

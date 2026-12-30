@@ -176,7 +176,7 @@ struct SupportMainCoordinatorView: View {
         return source == .teams && !showsTeamTab ? .healthHome : source
     }
     private var recordingVisible: Bool { selectedTab == .recording }
-    @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
+    @StateObject private var recordingSession = HikingRecordingSession.shared
     @State private var boundOwner: HikingActivityOwner?
     @State private var pendingRecordingLink = false
     @State private var routeToApply: HikingPublishedRoute?

@@ -58,15 +58,15 @@ struct LiveMapRecordingButton: View {
         Button { request = .current } label: {
             Group {
                 if preparing {
-                    ProgressView().tint(Color.outingGreen)
+                    ProgressView().tint(.white)
                 } else {
                     Image(systemName: "figure.hiking")
                         .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(session.canResume ? Color.white : Color(red: 0.02, green: 0.25, blue: 0.14))
+                        .foregroundStyle(Color.white)
                 }
             }
             .frame(width: 52, height: 52)
-            .background(session.canResume ? Color.outingGreen : Color(red: 0.57, green: 1, blue: 0.43), in: Circle())
+            .background(Color.trailPrimary, in: Circle())
             .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if session.canResume {

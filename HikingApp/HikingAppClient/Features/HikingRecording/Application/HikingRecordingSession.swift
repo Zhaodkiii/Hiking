@@ -1,11 +1,103 @@
 import Combine
 import CoreLocation
 import Foundation
+import UIKit
 
 enum TrailPhase { case ready, recording, paused }
 
 @MainActor
 final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
+    static let shared: HikingRecordingSession = {
+        let recovery = RecordingRecovery(defaults: .standard,
+            supported: CLLocationManager.significantLocationChangeMonitoringAvailable(),
+            inBackground: { UIApplication.shared.applicationState == .background })
+        let session = HikingRecordingSession(backgroundWrites: true, recovery: recovery,
+            initialOwner: RecordingRecovery.hasArmedDraft ? SessionSnapshotStore.recordingOwner() : nil)
+        session.foregroundObserver = NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak session] _ in
+                MainActor.assumeIsolated { session?.cancelPendingWake() }
+            }
+        return session
+    }()
+
+    private let recovery: RecordingRecovery?
+    private var foregroundObserver: AnyCancellable?
+    private var waitingForWake = false
+    private var significantMonitoring = false
+    @Published private(set) var resumedAfterInterruption = false
+    var supportsRecovery: Bool { recovery?.supported == true }
+    var autoResumeEnabled: Bool { recovery?.enabled == true && manager.authorizationStatus == .authorizedAlways }
+    @Published private var requestedAlways = false
+    var needsAlwaysSettings: Bool {
+        manager.authorizationStatus == .denied ||
+            (manager.authorizationStatus == .authorizedWhenInUse && (requestedAlways || recovery?.triedAlways == true))
+    }
+
+    func requestRecordingAuthorization() {
+        guard manager.authorizationStatus == .authorizedWhenInUse,
+              !requestedAlways, !needsAlwaysSettings else { return }
+        requestedAlways = true
+        recovery?.triedAlways = true
+        manager.requestAlwaysAuthorization()
+    }
+
+    func setAutoResume(_ enabled: Bool) {
+        guard let recovery, recovery.supported, !enabled || recordingPermissions.canStart else { return }
+        recovery.enabled = enabled
+        objectWillChange.send()
+        updateRecoveryMonitoring()
+    }
+
+    private func updateRecoveryMonitoring() {
+        guard let recovery else { return }
+        let id = (phase == .recording || waitingForWake) && !usingTestTrack &&
+            recovery.supported && autoResumeEnabled ? header?.id : nil
+        if id == nil { waitingForWake = false }
+        if recovery.armedID != id { recovery.armedID = id }
+        guard significantMonitoring != (id != nil) else { return }
+        significantMonitoring = id != nil
+        if significantMonitoring { manager.startMonitoringSignificantLocationChanges() }
+        else { manager.stopMonitoringSignificantLocationChanges() }
+    }
+
+    func cancelPendingWake() {
+        guard waitingForWake else { return }
+        waitingForWake = false
+        updateRecoveryMonitoring()
+    }
+
+    private func prepareBackgroundWake() {
+        guard let recovery, recovery.armedID != nil else { return }
+        // The service can survive the process that started it.
+        significantMonitoring = true
+        // Scene state may still be inactive during didFinishLaunching. Require
+        // a background state at delivery, and cancel on foreground entry.
+        if pauseReason == .interrupted, autoResumeEnabled, canShowActiveActivity,
+           let id = header?.id, let date = recoveredCheckpoint,
+           recovery.eligible(id: id, checkpoint: date, now: .now) {
+            waitingForWake = true
+            manager.startMonitoringSignificantLocationChanges()
+        } else {
+            updateRecoveryMonitoring()
+        }
+    }
+
+    private func resumeOnWake(_ fix: CLLocation, now: Date) {
+        guard waitingForWake else { return }
+        guard let recovery, recovery.inBackground(), autoResumeEnabled,
+              phase == .paused, pauseReason == .interrupted, canShowActiveActivity,
+              let id = header?.id, let date = recoveredCheckpoint,
+              recovery.eligible(id: id, checkpoint: date, now: now) else {
+            cancelPendingWake()
+            return
+        }
+        guard fix.timestamp > date, now.timeIntervalSince(fix.timestamp) < 30 else { return }
+        waitingForWake = false
+        resume()
+        if phase == .recording { acceptFrom = min(fix.timestamp, now) }
+        else { updateRecoveryMonitoring() }
+    }
+
     let liveInteraction = RecordingLiveSession()
     @Published private(set) var phase: TrailPhase = .ready {
         didSet {
@@ -151,11 +243,15 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func consumeLaunchRecovery() -> Bool {
         guard pendingRecovery, phase == .paused, canShowActiveActivity else { return false }
+        cancelPendingWake()
         pendingRecovery = false
         return true
     }
 
-    func dismissLaunchRecovery() { pendingRecovery = false }
+    func dismissLaunchRecovery() {
+        cancelPendingWake()
+        pendingRecovery = false
+    }
     var recordingPermissions: RecordingPermissions {
         RecordingPermissions(location: manager.authorizationStatus,
                              precise: manager.accuracyAuthorization == .fullAccuracy,
@@ -184,7 +280,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return baselineSeconds + Double(d.seconds) + Double(d.attoseconds) * 1e-18
     }
 
-    init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil, backgroundWrites: Bool = false) {
+    init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil, backgroundWrites: Bool = false,
+         recovery: RecordingRecovery? = nil, initialOwner: Int64? = nil) {
+        self.recovery = recovery
         usesMotionSensors = storeDirectory == nil
         manager = locationManager
         mapAuthorization = locationManager.authorizationStatus
@@ -203,6 +301,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         manager.pausesLocationUpdatesAutomatically = false
         do {
             let database = try HikingTrackStore(directory: storeDirectory)
+            database.setCloudVisibility(owner: initialOwner)
             store = database
             if backgroundWrites { writer = HikingRecordingWriter(directory: database.directory) }
             records = try database.records()
@@ -211,6 +310,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
                 revokeReference(id)
             }
             liveActivity.restore(canShowActiveActivity ? header : nil)
+            prepareBackgroundWake()
         } catch { store = nil; storageError(error) }
     }
 
@@ -253,6 +353,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func updateLocationMonitoring() {
+        updateRecoveryMonitoring()
         let authorized = !usingTestTrack && [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus)
         let needsLocation = authorized && (phase == .recording || mapVisible)
         if needsLocation != monitoringLocation {
@@ -286,6 +387,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     private func request(_ action: Request) {
         guard store != nil || action == .map else { locationMessage = L10n.ui("本地轨迹库无法打开，请检查可用空间并重新打开应用。"); return }
+        guard action == .map || recordingPermissions.canStart else {
+            locationMessage = L10n.ui("请将定位权限设为「始终允许」后再记录。")
+            return
+        }
         pending = action
         switch manager.authorizationStatus {
         case .notDetermined:
@@ -298,7 +403,11 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         mapAuthorization = manager.authorizationStatus
+        if mapAuthorization == .notDetermined { requestedAlways = false }
         guard !usingTestTrack else { return }
+        if phase == .recording && !recordingPermissions.canStart {
+            pause(reason: .permissionDenied)
+        }
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse: activateRequest()
         case .denied, .restricted:
@@ -313,7 +422,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         if phase == .recording { pause(reason: .permissionDenied) }
         location = nil
         updateLocationMonitoring()
-        locationMessage = L10n.ui("定位权限不可用。请在系统设置中为 Hiking 开启使用期间定位。")
+        locationMessage = L10n.ui("请将定位权限设为「始终允许」后再记录。")
     }
 
     private func activateRequest() {
@@ -326,7 +435,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             else { manager.requestLocation() }
             return
         }
-        guard let store else { return }
+        guard recordingPermissions.canStart, let store else { return }
         guard retryFailedBatch() else { return }
         var h = header ?? HikingTrackHeader(activity: activity, referenceID: referenceRecordID,
                                             publishedReference: publishedReference, referenceReversed: referenceReversed,
@@ -340,6 +449,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             try store.save(h, updateReference: action == .start)
             if action == .start { preparedPlan = nil; segments = []; baselineSeconds = 0; updateMetrics(h) }
             let reason = action == .start ? "start" : restoredOnLaunch && pauseReason == .interrupted ? "app_recovered" : "resume"
+            resumedAfterInterruption = reason == "app_recovered"
+            waitingForWake = false
             filter = HikingFixFilter(firstReason: reason)
             if action == .start, recordsDiagnostics {
                 journal = HikingFixJournal(directory: store.directory, activity: h.id)
@@ -456,6 +567,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func clearSession(finished: Bool = true) {
+        cancelPendingWake()
+        resumedAfterInterruption = false
         broadcast.stop()
         #if DEBUG
         debugRecord = nil
@@ -778,6 +891,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     func bindActivityOwner(_ owner: Int64?) {
         guard let store else { records = []; return }
         if store.cloudVisibilityOwner != owner {
+            cancelPendingWake()
             broadcast.stop()
             pending = nil
             if phase == .recording { pause() }
@@ -856,6 +970,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             CLLocationCoordinate2DIsValid($0.coordinate) && $0.horizontalAccuracy >= 0 &&
             $0.timestamp <= now.addingTimeInterval(2)
         }.sorted { $0.timestamp < $1.timestamp }
+        if waitingForWake, let latest = usable.last { resumeOnWake(latest, now: now) }
         if let latest = usable.last, now.timeIntervalSince(latest.timestamp) < 30,
            location.map({ latest.timestamp >= $0.timestamp }) ?? true {
             if lostFix { lostFix = false }
@@ -865,7 +980,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             scheduleReferenceExpiry()
             locationMessage = latest.horizontalAccuracy > 50 ? L10n.ui("定位精度较低，暂不写入轨迹。") : nil
         }
-        guard phase == .recording, var h = header, let store else { return }
+        guard phase == .recording, recordingPermissions.canStart, var h = header, let store else { return }
         if referenceDeviation.hasReference {
             for fix in usable where fix.timestamp >= acceptFrom {
                 referenceDeviation.observe(fix, now: now, precise: manager.accuracyAuthorization == .fullAccuracy)
@@ -975,7 +1090,11 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard !usingTestTrack else { return }
-        if let cause = error as? CLError, cause.code == .denied { permissionDenied(); return }
+        if let cause = error as? CLError, cause.code == .denied {
+            cancelPendingWake()
+            permissionDenied()
+            return
+        }
         referenceExpiry?.cancel()
         lostFix = true
         locationMessage = L10n.ui("定位信号暂不可用，正在等待下一次定位。")

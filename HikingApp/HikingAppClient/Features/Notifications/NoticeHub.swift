@@ -79,6 +79,11 @@ extension HikingTransferAppDelegate: UNUserNotificationCenterDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // A location wake may have no SwiftUI scene. Scene-based apps cannot
+        // depend on the deprecated launchOptions[.location] key.
+        if RecordingRecovery.hasArmedDraft, NSClassFromString("XCTestCase") == nil {
+            _ = HikingRecordingSession.shared
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let reply = UNTextInputNotificationAction(

@@ -6,7 +6,7 @@ import XCTest
 /// Opt-in integration on a dedicated Django fixture with two authenticated accounts.
 nonisolated final class HikingPlanEndToEndTests: XCTestCase {
     private nonisolated final class LocationSource: CLLocationManager {
-        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedAlways }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
     }

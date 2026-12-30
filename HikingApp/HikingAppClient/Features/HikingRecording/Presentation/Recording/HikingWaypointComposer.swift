@@ -66,8 +66,6 @@ struct HikingWaypointComposer: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     static let markerHeight: CGFloat = 506
 
-    private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
-    private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     private var remaining: Int { HikingWaypointAttachment.limit - photos.count }
     private var trimmedName: String { placeName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSaveCondition: Bool { !selected.isEmpty || !trimmedName.isEmpty }
@@ -422,7 +420,7 @@ struct HikingWaypointComposer: View {
                                 .frame(width: 74, height: 74).clipShape(.rect(cornerRadius: 14))
                                 .overlay {
                                     if dark && offset == index {
-                                        RoundedRectangle(cornerRadius: 16).stroke(lime, lineWidth: 2).padding(-2)
+                                        RoundedRectangle(cornerRadius: 16).stroke(.white, lineWidth: 2).padding(-2)
                                     }
                                 }
                         }.id(offset).accessibilityLabel(L10n.ui("照片 {1}", "\(offset + 1)"))
@@ -494,7 +492,7 @@ struct HikingWaypointComposer: View {
                     else { save(albumOnly: anchor == nil) }
                 } label: {
                     Text(L10n.ui("完成（{1}）", "\(photos.count)")).frame(maxWidth: .infinity, minHeight: 52)
-                        .foregroundStyle(ink).background(lime, in: Capsule())
+                        .foregroundStyle(.white).background(Color.trailPrimary, in: Capsule())
                 }.accessibilityIdentifier("waypoint.savePhoto")
             }.font(.headline).padding(.horizontal).padding(.bottom, 8)
         }

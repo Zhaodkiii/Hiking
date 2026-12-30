@@ -294,7 +294,6 @@ struct HikingMapSurface: View {
         }
         .onAppear {
             onHeadingFollow?(authorized && tracking.mode != .none)
-            if !previewingRecovery && authorization == .notDetermined { onRequestLocation() }
         }
         .onChange(of: tracking.mode) {
             onHeadingFollow?(authorized && tracking.mode != .none)
