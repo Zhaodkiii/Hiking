@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Reuse the application's refresh, token/account check, envelope and snake-case codecs.
 @MainActor
@@ -25,7 +26,10 @@ struct ChatAPI {
         // Never block explicit removal/stop requests when the service is read-disabled.
         let exempt = method == "DELETE" || path.hasPrefix("me/location-cleanups/") ||
             path.hasPrefix("me/cases/") || path.hasPrefix("me/appeals/") || path.hasSuffix("/reports/")
-        if availability.localOnly { throw URLError(.notConnectedToInternet) }
+        if availability.localOnly {
+            if path != "client-diagnostics/" { ChatDiagnostics.shared.record(.localOnly, api: client) }
+            throw URLError(.notConnectedToInternet)
+        }
         if availability.disabled && !exempt { throw ChatFailure.disabled }
         let epoch = availability.epoch
         do {
@@ -156,5 +160,70 @@ extension ChatAPI {
         let query = SearchQuery(q: q, day: day, authorScope: authorScope, mediaOnly: mediaOnly,
                                 locationOnly: locationOnly, cursor: cursor, placeId: placeId)
         return try await post("rooms/\(roomId)/message-search/", body: query)
+    }
+}
+
+/// Only fixed categories, numeric errors, time and random correlation IDs may leave the device.
+@MainActor @Observable
+final class ChatDiagnostics {
+    static let shared = ChatDiagnostics()
+    enum Kind: String, Codable { case cloudWait, localOnly, network, conflict, service, response }
+    struct Event: Codable {
+        let requestId: UUID
+        let kind: Kind
+        let code: Int
+        let timestamp: Int
+    }
+    private struct Batch: Encodable { let events: [Event] }
+    private let defaults: UserDefaults
+    private(set) var wake = UUID()
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private func key(_ api: DestinationAPI) -> String {
+        "chat.diagnostics.\(api.accountID ?? 0).\(ChatDatabase.fingerprint(Data(api.baseURL.absoluteString.utf8)))"
+    }
+
+    func pending(_ api: DestinationAPI) -> [Event] {
+        guard let data = defaults.data(forKey: key(api)),
+              let events = try? JSONDecoder().decode([Event].self, from: data) else { return [] }
+        return events.filter { $0.timestamp > Int(Date.now.timeIntervalSince1970) - 86400 }
+    }
+
+    func clear(_ api: DestinationAPI) { defaults.removeObject(forKey: key(api)) }
+
+    func record(_ kind: Kind, api: DestinationAPI, code: Int = 0, id: UUID = UUID()) {
+        guard api.accountID != nil, !Task.isCancelled else { return }
+        let now = Int(Date.now.timeIntervalSince1970)
+        var events = pending(api)
+        guard !events.contains(where: { $0.kind == kind && $0.code == code && now - $0.timestamp < 30 }) else { return }
+        ConsoleLogger().warning("map-chat \(kind.rawValue) code=\(code) request=\(id)", module: .network)
+        events.append(Event(requestId: id, kind: kind, code: code, timestamp: now))
+        defaults.set(try? JSONEncoder().encode(Array(events.suffix(20))), forKey: key(api))
+        if events.count == 1 { wake = UUID() }
+    }
+
+    func flush(_ client: ChatAPI) async throws {
+        let api = client.client
+        let events = pending(api)
+        guard !events.isEmpty, api.cloudAllowed(), !client.availability.localOnly else { return }
+        let result: ChatAck = try await client.post("client-diagnostics/", body: Batch(events: events))
+        guard result.ok else { throw DestinationAPIError.response }
+        let sent = Set(events.map(\.requestId))
+        let remaining = pending(api).filter { !sent.contains($0.requestId) }
+        if remaining.isEmpty { clear(api) }
+        else { defaults.set(try? JSONEncoder().encode(remaining), forKey: key(api)) }
+    }
+
+    func deliver(_ client: ChatAPI) async {
+        var delay = 10
+        while !Task.isCancelled && !pending(client.client).isEmpty {
+            do { try await flush(client) }
+            catch DestinationAPIError.http(400...499, let reason) where reason != "RATE_LIMITED" { return }
+            catch { /* Retry on this foreground connection, or the next network wake. */ }
+            if pending(client.client).isEmpty { return }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            delay = min(delay * 2, 300)
+        }
     }
 }

@@ -415,6 +415,12 @@ struct SupportMainCoordinatorView: View {
                 chatRuntime.stop()
             }
         }
+        .task(id: TeamWake(owner: chatRuntime.destinationAPI.accountID, active: scenePhase == .active,
+                           online: cloudReady && !isOffline && !chatRuntime.offline, refresh: ChatDiagnostics.shared.wake)) {
+            guard scenePhase == .active, cloudReady, !isOffline, !chatRuntime.offline,
+                  let owner = formalOwner, owner == chatRuntime.destinationAPI.accountID else { return }
+            await ChatDiagnostics.shared.deliver(chatRuntime.api)
+        }
         .environment(\.hikingPlanningActions, planningActions)
         .onReceive(NotificationCenter.default.publisher(for: .createdTeamsChanged)) { _ in teamRefresh = UUID() }
         .task(id: TeamWake(owner: formalOwner, active: scenePhase == .active,

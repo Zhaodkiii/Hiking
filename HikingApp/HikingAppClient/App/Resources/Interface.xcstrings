@@ -91,6 +91,24 @@
         }
       }
     },
+    "当前设备不支持运动传感器，可继续使用 GPS 记录轨迹。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motion sensors are unavailable on this device. You can still record your route with GPS."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前设备不支持运动传感器，可继续使用 GPS 记录轨迹。"
+          }
+        }
+      }
+    },
     "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -31249,24 +31267,6 @@
         }
       }
     },
-    "按上次记录时间结束": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish at Last Recorded Time"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按上次记录时间结束"
-          }
-        }
-      }
-    },
     "按会话名、最近消息或草稿搜索": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -42585,24 +42585,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看详情"
-          }
-        }
-      }
-    },
-    "查看轨迹": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View Track"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看轨迹"
           }
         }
       }
@@ -56395,24 +56377,6 @@
         }
       }
     },
-    "继续将开启新轨迹段，暂停期间不计入运动时间。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resuming starts a new segment. Paused time is excluded."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "继续将开启新轨迹段，暂停期间不计入运动时间。"
-          }
-        }
-      }
-    },
     "继续拍摄": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -64567,24 +64531,6 @@
         }
       }
     },
-    "近期坡度 · %": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recent Grade · %"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "近期坡度 · %"
-          }
-        }
-      }
-    },
     "近期天气": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -66615,24 +66561,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "选用第 {1} 版"
-          }
-        }
-      }
-    },
-    "选线路": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Routes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选线路"
           }
         }
       }

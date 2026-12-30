@@ -112,10 +112,11 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         let groups = zip(places, [245.0, 365.0]).map { place, x in
             HomeExploreGroup(place: place, routes: [], anchor: map.convert(CGPoint(x: x, y: 400), toCoordinateFrom: map))
         }
+        var updatedArea: MKMapRect?
         var selected: [String] = []
         let input = HomeMapBrowse(groups: groups, markers: places, focus: nil, mode: .explore,
                                   satellite: false, location: nil, reset: 0, select: { selected.append($0.id) },
-                                  choose: { _ in XCTFail() }, updateArea: { _ in XCTFail() }, closePreview: {})
+                                  choose: { _ in XCTFail() }, updateArea: { updatedArea = $0 }, closePreview: {}, bottom: 180)
         XCTAssertEqual(input.markerGroups.count, 2)
         let pins = HomeMapPin.make(input.markerGroups, on: map)
         XCTAssertEqual(pins.map(\.id), ["place-p", "place-q"])
@@ -129,8 +130,19 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
             XCTAssertEqual(view.accessibilityIdentifier, "home.marker." + pin.id)
             XCTAssertGreaterThanOrEqual(view.bounds.height, 44)
             XCTAssertTrue(view.hitTest(CGPoint(x: view.bounds.midX, y: view.bounds.midY), with: nil) === view)
-            viewport.select(marker, input: input)
         }
+        viewport.update(map, input: input, animated: false)
+        let initialWidth = map.visibleMapRect.width
+        viewport.select(HomeMarker(pins[0]), on: map, input: input, animated: false)
+        XCTAssertEqual(selected, ["place-p"])
+        viewport.select(HomeMarker(pins[1]), on: map, input: input, animated: false)
+        viewport.moved(map, input: input)
+        XCTAssertEqual(selected, ["place-p"])
+        XCTAssertLessThan(try XCTUnwrap(updatedArea).width, initialWidth)
+        let expanded = try XCTUnwrap(map.annotations.compactMap { $0 as? HomeMarker }.first { $0.pin.id == "place-q" })
+        guard case .label = expanded.pin.style else { return XCTFail("Tapped dot must become a label") }
+        XCTAssertLessThan(map.convert(expanded.coordinate, toPointTo: map).y, map.bounds.midY)
+        viewport.select(expanded, on: map, input: input, animated: false)
         XCTAssertEqual(selected, ["place-p", "place-q"])
         view.bind(HomeMarker(pins[0]))
         XCTAssertTrue(view.accessibilityLabel?.contains("3") == true)
@@ -153,6 +165,9 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         XCTAssertEqual(pins.filter { $0.style != .dot }.map(\.id), ["place-0", "place-3"])
         XCTAssertEqual(pins.filter { $0.style == .dot }.map(\.id), ["place-1", "place-2"])
         XCTAssertEqual(pins.map(\.id), HomeMapPin.make(groups, on: map).map(\.id))
+        let preferred = HomeMapPin.make(groups, on: map, preferredID: "place-1")
+        XCTAssertTrue(preferred.contains { $0.id == "place-1" && $0.style != .dot })
+        XCTAssertFalse(preferred.contains { $0.id == "place-0" && $0.style != .dot })
         let rect = map.visibleMapRect
         map.setVisibleMapRect(rect.insetBy(dx: rect.width * 0.375, dy: rect.height * 0.375), animated: false)
         XCTAssertTrue(HomeMapPin.make(groups, on: map).contains { $0.id == "place-1" && $0.style != .dot })
@@ -193,7 +208,7 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
                                   select: { selected.append($0.id) }, choose: { _ in XCTFail() },
                                   updateArea: { _ in }, closePreview: {})
         for pin in HomeMapPin.make(groups, on: map) {
-            viewport.select(HomeMarker(pin), input: input)
+            viewport.select(HomeMarker(pin), on: map, input: input, animated: false)
         }
         XCTAssertEqual(selected, ["place-p","place-q"])
     }

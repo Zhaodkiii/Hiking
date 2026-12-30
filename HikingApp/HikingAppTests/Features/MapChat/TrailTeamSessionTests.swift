@@ -1,4 +1,5 @@
 import CoreLocation
+import SwiftUI
 import XCTest
 @testable import HikingApp
 
@@ -16,6 +17,253 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
                                      keychainService: "Hiking.TeamTests.\(UUID())")
         return ChatRuntime(api: DestinationAPI(baseURL: url, accountID: 1, tokens: auth), exchange: exchange, store: try ChatStore(directory: nil))
+    }
+
+    nonisolated private final class FixSource: CLLocationManager {
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedAlways }
+        override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
+        override func startUpdatingLocation() {}
+        override func stopUpdatingLocation() {}
+    }
+
+    @MainActor func testRememberedChannelRestoresTeamAndPlaceForSameActivity() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = HikingRecordingSession(locationManager: FixSource(), storeDirectory: directory)
+        record.start()
+        let time = Date().ISO8601Format()
+        let teamRoom = ChatRoom(roomId: "r", title: "小队", type: "team",
+            state: "open", revision: 1, timezone: "Asia/Shanghai", capabilities: ["read", "send"],
+            visibilityRevision: 1, serverTime: time,
+            team: ChatPlanInfo(planId: "p", membershipEpoch: 1, members: []))
+        let placeRoom = ChatRoom(roomId: "place", title: "公园", type: "destination",
+            state: "open", revision: 1, timezone: "Asia/Shanghai", capabilities: ["read", "send"],
+            visibilityRevision: 1, serverTime: time, destinationId: "park")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let teamData = try encoder.encode(teamRoom)
+        let placeData = try encoder.encode(placeRoom)
+        let history = try encoder.encode(ChatHistory(items: [], watermark: "0", visibilityRevision: 1, serverTime: time))
+        let directoryData = Data("{\"items\":[\(String(decoding: info, as: UTF8.self))]}".utf8)
+        let client = try runtime { method, path, _, _, _ in
+            if path == "plan-live/" { return directoryData }
+            if path == "plan-live/p/" { return self.info }
+            if path.hasSuffix("/messages/") { return history }
+            if path == "rooms/r/" { return teamData }
+            if path == "rooms/place/" { return placeData }
+            throw URLError(.notConnectedToInternet)
+        }
+        let first = record.liveInteraction
+        first.bindChannelMemory(recording: record, account: 1)
+        defer { first.endSession(); client.stop(); record.pause() }
+        try await first.enterTeam("p", runtime: client)
+        record.pause()
+        let reopened = RecordingLiveSession()
+        client.transportOffline = true
+        defer { ChatDiagnostics.shared.clear(client.destinationAPI) }
+        let restore = Task { await reopened.autoEnter(recording: record, runtime: client) }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(reopened.joined)
+        XCTAssertNil(reopened.notice)
+        client.transportOffline = false
+        await restore.value
+        XCTAssertNil(reopened.notice)
+        XCTAssertTrue(reopened.activeTeam)
+        XCTAssertEqual(reopened.team.team?.id, "p")
+        let place = ChatDiscovery(roomId: "place", destinationId: "park", title: "公园", region: "", state: "open", match: "inside")
+        try await reopened.enter(place, runtime: client)
+        let reopenedPlace = RecordingLiveSession()
+        await reopenedPlace.autoEnter(recording: record, runtime: client)
+        XCTAssertTrue(reopenedPlace.inPlace)
+        XCTAssertEqual(reopenedPlace.roomID, "place")
+        XCTAssertEqual(reopenedPlace.team.team?.id, "p")
+    }
+
+    @MainActor func testDefaultSharingRequestsLeaderCardVisibility() async throws {
+        let model = TrailTeamSession()
+        var startPayload: [String: Any]?
+        let client = try runtime { method, path, _, body, _ in
+            if method == "DELETE" { return Data(#"{"ok":true}"#.utf8) }
+            if path == "teams/p/live/" {
+                startPayload = try body.map { try JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
+                return Data(#"{"session_id":"s","generation":7,"lease_until":"2099-01-01T00:00:00Z","interval_seconds":60}"#.utf8)
+            }
+            return self.info
+        }
+        model.bind(client)
+        model.enter(try await model.fetch(planID: "p"))
+        try await model.startSharing(defaultMapVisibility: true)
+        XCTAssertEqual(startPayload?["map_visible"] as? Bool, true)
+        XCTAssertEqual(startPayload?["takeover"] as? Bool, false)
+        XCTAssertTrue(model.sharing)
+        XCTAssertEqual(model.team?.mapEnabled, true)
+        XCTAssertFalse(model.mapLocationReady)
+        model.stopSharing()
+    }
+
+    @MainActor private final class HostPhase: ObservableObject {
+        @Published var value: ScenePhase = .active
+    }
+
+    private struct SharingHostFixture: View {
+        let record: HikingRecordingSession
+        let runtime: ChatRuntime
+        @ObservedObject var phase: HostPhase
+
+        var body: some View {
+            Color.clear
+                .modifier(RecordingTeamHost(live: record.liveInteraction))
+                .environmentObject(record)
+                .environment(runtime)
+                .environment(\.scenePhase, phase.value)
+        }
+    }
+
+    @MainActor func testDiagnosticsSurviveFailureAndDrainOnReconnect() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = ChatDiagnostics(defaults: defaults)
+        var attempts = 0
+        let client = try runtime { _, path, _, body, _ in
+            XCTAssertEqual(path, "client-diagnostics/")
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: [[String: Any]]])
+            let event = try XCTUnwrap(json["events"]?.first)
+            XCTAssertEqual(Set(event.keys), ["kind", "code", "request_id", "timestamp"])
+            XCTAssertEqual(event["code"] as? Int, -1009)
+            attempts += 1
+            if attempts == 1 { throw URLError(.networkConnectionLost) }
+            return Data(#"{"ok":true}"#.utf8)
+        }
+        defer { client.stop() }
+        for _ in 0..<3 { queue.record(.network, api: client.destinationAPI, code: -1009) }
+        do { try await queue.flush(client.api); XCTFail("expected failure") }
+        catch URLError.networkConnectionLost {}
+        let restored = ChatDiagnostics(defaults: defaults)
+        XCTAssertEqual(restored.pending(client.destinationAPI).count, 1)
+        try await restored.flush(client.api)
+        XCTAssertTrue(restored.pending(client.destinationAPI).isEmpty)
+        XCTAssertEqual(attempts, 2)
+    }
+
+    @MainActor func testEnteringTeamStartsSharingAndBackgroundFixUploads() async throws {
+        try await exerciseSharing(conflict: false)
+    }
+
+    @MainActor func testConflictPresentedByDrawerAndTakeoverPreservesDetent() async throws {
+        try await exerciseSharing(conflict: true)
+    }
+
+    @MainActor private func exerciseSharing(conflict: Bool) async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let manager = FixSource()
+        let record = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        record.start()
+        let time = Date().ISO8601Format()
+        let teamRoom = ChatRoom(roomId: "r", title: "小队", type: "team",
+            state: "open", revision: 1, timezone: "Asia/Shanghai", capabilities: ["read", "send"],
+            visibilityRevision: 1, serverTime: time,
+            team: ChatPlanInfo(planId: "p", membershipEpoch: 1, members: []))
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let roomData = try encoder.encode(teamRoom)
+        let history = try encoder.encode(ChatHistory(items: [], watermark: "0", visibilityRevision: 1, serverTime: time))
+        var starts = 0
+        var uploads = 0
+        var requestsVisibility = false
+        let client = try runtime { method, path, _, body, _ in
+            if path == "teams/p/live/" && method == "POST" {
+                starts += 1
+                if let body, let payload = try JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    requestsVisibility = payload["map_visible"] as? Bool == true
+                    if conflict {
+                        if starts == 1 { throw URLError(.notConnectedToInternet) }
+                        if starts == 2 { throw DestinationAPIError.http(409, "SESSION_CONFLICT") }
+                        XCTAssertEqual(payload["takeover"] as? Bool, true)
+                    }
+                }
+                return Data(#"{"session_id":"s","generation":7,"lease_until":"2099-01-01T00:00:00Z","interval_seconds":60}"#.utf8)
+            }
+            if path == "teams/p/live/s/" && method == "PUT" {
+                uploads += 1
+                return Data(#"{"accepted":true,"expires_at":"2099-01-01T00:00:00Z","lease_until":"2099-01-01T00:00:00Z"}"#.utf8)
+            }
+            if method == "DELETE" { return Data(#"{"ok":true}"#.utf8) }
+            if path == "plan-live/p/" { return self.info }
+            if path == "rooms/r/" { return roomData }
+            if path.hasSuffix("/messages/") { return history }
+            throw URLError(.notConnectedToInternet)
+        }
+        let live = record.liveInteraction
+        live.bindChannelMemory(recording: record, account: 1)
+        try await live.enterTeam("p", runtime: client)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let phase = HostPhase()
+        if conflict {
+            window.rootViewController = UIHostingController(rootView: HikingRecordingView(session: record, onClose: {})
+                .environment(\.scenePhase, .active).environmentObject(record).environment(client)
+                .environment(\.destinationAPI, client.destinationAPI))
+        } else {
+            window.rootViewController = UIHostingController(rootView: SharingHostFixture(record: record, runtime: client, phase: phase))
+        }
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            live.endSession()
+            client.stop()
+            record.pause()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        if conflict {
+            let root = try XCTUnwrap(window.rootViewController)
+            for _ in 0..<100 where root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let drawer = try XCTUnwrap(root.presentedViewController)
+            let height = drawer.view.bounds.height
+            for _ in 0..<200 where drawer.presentedViewController == nil || drawer.presentedViewController?.isBeingPresented == true {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertEqual(starts, 2)
+            XCTAssertNil(live.notice)
+            XCTAssertEqual(live.takeoverTeam, "p")
+            let alert = try XCTUnwrap(drawer.presentedViewController as? UIAlertController)
+            XCTAssertEqual(alert.actions.count, 2)
+            live.takeoverTeam = nil
+            await live.startTeamSharing("p", recording: record, runtime: client, takeover: true)
+            for _ in 0..<100 where drawer.presentedViewController != nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertNil(drawer.presentedViewController)
+            XCTAssertTrue(root.presentedViewController === drawer)
+            XCTAssertEqual(drawer.view.bounds.height, height, accuracy: 1)
+            XCTAssertTrue(live.team.sharing)
+            XCTAssertEqual(starts, 3)
+            return
+        }
+        for _ in 0..<150 where !live.team.sharing { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(live.team.sharing)
+        XCTAssertTrue(requestsVisibility)
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(uploads, 0)
+
+        phase.value = .background
+        try await Task.sleep(for: .milliseconds(100))
+        let fix = CLLocation(coordinate: .init(latitude: 27, longitude: 114), altitude: 120,
+                             horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: .now)
+        record.locationManager(manager, didUpdateLocations: [fix])
+        for _ in 0..<150 where uploads == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(live.team.sharing)
+        XCTAssertEqual(uploads, 1)
+        XCTAssertTrue(live.team.mapLocationReady)
+
+        live.team.stopSharing()
+        phase.value = .active
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(starts, 1, "Foreground entry must respect a manually disabled share")
+        XCTAssertFalse(live.team.sharing)
     }
 
     @MainActor func testMapVisibilityWaitsForAcceptedFixAndDoesNotMentionRecruitment() async throws {

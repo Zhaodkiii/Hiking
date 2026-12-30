@@ -20,7 +20,8 @@ struct HomeMapPin: Identifiable {
         L10n.ui("{1} 条线路", "\(place.publishedRouteCount)")
     }
 
-    static func make(_ groups: [HomeExploreGroup], on map: MKMapView, bottom: CGFloat = 0) -> [Self] {
+    static func make(_ groups: [HomeExploreGroup], on map: MKMapView, bottom: CGFloat = 0,
+                     preferredID: String? = nil) -> [Self] {
         let scale = map.visibleMapRect.width / map.bounds.width
         var pins: [Self] = []
         var occupied: [CGRect] = []
@@ -40,6 +41,8 @@ struct HomeMapPin: Identifiable {
         }
 
         let places = groups.compactMap { $0.place == nil ? nil : $0 }.sorted {
+            // A tapped dot gets first choice of label space even in a dense area.
+            if ($0.id == preferredID) != ($1.id == preferredID) { return $0.id == preferredID }
             let a = $0.place?.publishedRouteCount ?? 0, b = $1.place?.publishedRouteCount ?? 0
             return a == b ? $0.id < $1.id : a > b
         }

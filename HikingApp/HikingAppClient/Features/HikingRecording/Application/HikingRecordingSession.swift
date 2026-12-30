@@ -266,7 +266,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     var recordingPermissions: RecordingPermissions {
         RecordingPermissions(location: manager.authorizationStatus,
-                             motionAllowed: motionAccess.status == .allowed,
+                             motionAllowed: motionAccess.permitsRecording,
                              precise: manager.accuracyAuthorization == .fullAccuracy,
                              liveActivities: liveActivity.activitiesAllowed)
     }
@@ -542,7 +542,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     /// Stop the clock, drain queued GPS writes and commit locally before waking sync.
     /// A failed commit keeps the same paused activity available for retry or recovery.
-    @discardableResult func finish(atLastCheckpoint: Bool = true) -> HikingSavedRecord? {
+    @discardableResult func finish() -> HikingSavedRecord? {
         guard canResume, canShowActiveActivity else { return nil }
         #if DEBUG
         if let debugRecord {
@@ -555,7 +555,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard phase == .paused, retryFailedBatch(), var h = header, let store else { return nil }
         h.seconds = baselineSeconds
         h.activity = activity
-        h.endedAt = atLastCheckpoint ? recoveredCheckpoint ?? Date() : Date()
+        h.endedAt = recoveredCheckpoint ?? Date()
         do {
             try store.save(h, counts: filter.pendingCounts)
             liveActivity.finish(h)

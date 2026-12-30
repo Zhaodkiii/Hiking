@@ -344,7 +344,9 @@ private struct RecordingMotionPermission: View {
     var body: some View {
         RecordingPermissionSection(
             title: L10n.ui("运动与健身"),
-            explanation: Text(L10n.ui("录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。")),
+            explanation: Text(access.status == .unavailable
+                ? L10n.ui("当前设备不支持运动传感器，可继续使用 GPS 记录轨迹。")
+                : L10n.ui("录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。开启「运动与健身」后才能记录。")),
             state: state,
             identifier: "recording.permissions.motion"
         )

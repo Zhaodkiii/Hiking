@@ -370,7 +370,7 @@ struct HikingLiveMapSurface: HikingMapContent {
             }
             if let marker = annotation as? HomeMarker, model.home.focus == nil {
                 mapView.deselectAnnotation(marker, animated: false)
-                viewport.select(marker, input: model.home)
+                viewport.select(marker, on: mapView, input: model.home, animated: !model.reduceMotion)
                 return
             }
             _ = model.layer.select(annotation, on: mapView)

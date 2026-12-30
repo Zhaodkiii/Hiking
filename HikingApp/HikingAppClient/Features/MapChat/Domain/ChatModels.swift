@@ -649,6 +649,7 @@ nonisolated struct ChatTeamStartBody: Codable, Hashable, Sendable {
     var clientSessionId: String
     var takeover: Bool
     var policyVersion: Int
+    var mapVisible: Bool? = nil
     var mode = "itinerary"
     var durationMinutes: Int? = nil
     var memberRevision: Int

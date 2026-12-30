@@ -33,6 +33,8 @@ struct RecordingTeamHost: ViewModifier {
     @Environment(ChatRuntime.self) private var runtime
     @EnvironmentObject private var recording: HikingRecordingSession
     @Environment(\.scenePhase) private var scene
+    @State private var attemptedAutoShareTeam: String?
+    private var shareTeamID: String? { live.shareTeamID(recording) }
 
     func body(content: Content) -> some View {
         content
@@ -41,14 +43,36 @@ struct RecordingTeamHost: ViewModifier {
                 live.team.updateLocation(recording.location)
                 live.team.startMonitoring()
             }
-            .task(id: scene == .active && recording.phase == .recording ? runtime.destinationAPI.accountID : nil) {
-                guard scene == .active, recording.phase == .recording else { return }
+            .task(id: scene == .active && recording.canResume
+                ? runtime.destinationAPI.accountID.map { "\($0)-\(recording.liveRecordID ?? "")-\(recording.phase)" } : nil) {
+                guard scene == .active, recording.canResume else { return }
                 await live.autoEnter(recording: recording, runtime: runtime)
             }
+            .task(id: shareTeamID) {
+                guard let id = shareTeamID, attemptedAutoShareTeam != id else { return }
+                attemptedAutoShareTeam = id
+                await live.startTeamSharing(id, recording: recording, runtime: runtime)
+            }
             .onChange(of: live.team.team?.id) { old, new in
+                if old != new {
+                    attemptedAutoShareTeam = nil
+                    live.takeoverTeam = nil
+                }
                 if old != nil && new == nil {
                     live.removeTeamChannel()
                 }
+            }
+            .onChange(of: live.joined) { _, joined in
+                if !joined {
+                    attemptedAutoShareTeam = nil
+                    live.takeoverTeam = nil
+                }
+            }
+            .onChange(of: shareTeamID) { _, id in
+                if live.takeoverTeam != id { live.takeoverTeam = nil }
+            }
+            .onChange(of: live.team.sharing) { _, sharing in
+                if sharing { live.takeoverTeam = nil }
             }
             .onChange(of: live.team.team?.routeVersionId) { old, new in
                 live.routeNotice = new != nil && new != recording.mapReferenceID && old != new &&
@@ -64,6 +88,8 @@ struct RecordingTeamHost: ViewModifier {
                     ![.authorizedAlways, .authorizedWhenInUse].contains(recording.mapAuthorization) ||
                     !(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []).contains("location")) {
                     live.team.stopSharing()
+                } else if value == .background {
+                    live.team.updateLocation(recording.location)
                 }
             }
             .modifier(RecordingPeopleHost(live: live))
@@ -183,5 +209,29 @@ struct RecordingChannelButtons: View {
                         .accessibilityLabel(L10n.ui("位置共享已开"))
                 }
             }
+    }
+}
+
+// Present from the native drawer only, after any nested sheet has actually dismissed.
+struct RecordingTakeoverAlert: ViewModifier {
+    @Bindable var live: RecordingLiveSession
+    @ObservedObject var recording: HikingRecordingSession
+    @Environment(ChatRuntime.self) private var runtime
+    let available: Bool
+
+    func body(content: Content) -> some View {
+        let ready = available && !live.presenting && !live.chatTransitionActive
+        let pending = ready ? live.takeoverTeam : nil
+        content.alert(L10n.ui("在此设备共享"), isPresented: Binding(
+            get: { pending != nil },
+            set: { if !$0 && pending == live.takeoverTeam { live.takeoverTeam = nil } }
+        ), presenting: pending) { id in
+            Button(L10n.ui("取消"), role: .cancel) {}
+            Button(L10n.ui("在此设备共享")) {
+                Task { await live.startTeamSharing(id, recording: recording, runtime: runtime, takeover: true) }
+            }
+        } message: { _ in
+            Text(L10n.ui("接管后，另一台设备将停止队内共享。"))
+        }
     }
 }

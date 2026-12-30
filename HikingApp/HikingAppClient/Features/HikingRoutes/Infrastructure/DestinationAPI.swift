@@ -311,9 +311,12 @@ struct DestinationAPI {
         noContent: Value? = nil, timeout: TimeInterval = 15,
         avatar: Bool = false, ifMatch: String? = nil,
         onCache: ((Date?) -> Void)? = nil) async throws -> Value {
+        let requestID = UUID()
+        let diagnose = path.hasPrefix("map-chat/") && path != "map-chat/client-diagnostics/"
         if HikingDiscoveryReader.intent == .localOnly,
            admin || authenticated || avatar || method != "GET" ||
             DiscoveryPolicy(path: path, search: (query["q"] ?? nil)?.isEmpty == false) == nil {
+            if diagnose { ChatDiagnostics.shared.record(.localOnly, api: self, id: requestID) }
             throw URLError(.notConnectedToInternet)
         }
         let prefix = avatar ? "api/v1/accounts/me/avatar/" : admin ? "api/admin/v1/" : "api/v1/hiking/"
@@ -328,6 +331,7 @@ struct DestinationAPI {
         guard let url = components.url else { throw DestinationAPIError.response }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
+        request.setValue(requestID.uuidString, forHTTPHeaderField: "X-Request-ID")
         if path.hasPrefix("map-chat/") {
             if method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         }
@@ -347,6 +351,10 @@ struct DestinationAPI {
         if avatar && method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         let needsToken = avatar || admin || authenticated
         let generation = needsToken ? await tokens.sessionGeneration() : nil
+        if diagnose && !cloudAllowed() {
+            ChatDiagnostics.shared.record(.cloudWait, api: self, id: requestID)
+            throw URLError(.notConnectedToInternet)
+        }
         if needsToken { request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization") }
         let anonymousRead = !needsToken && method == "GET"
         let policy = DiscoveryPolicy(path: path, search: items.contains { $0.name == "q" })
@@ -354,18 +362,29 @@ struct DestinationAPI {
             return try await HikingDiscoveryReader.shared.read(request, policy: policy, owner: accountID,
                                                                onCache: onCache, decode: decode)
         }
-        var (data, raw) = try await URLSession.shared.data(for: request)
-        if let generation, (raw as? HTTPURLResponse)?.statusCode == 401 {
+        func transmit(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            do {
+                let response = try await URLSessionNetworkTransport().send(request)
+                return (response.data, response.httpResponse)
+            } catch SupportNetworkError.transport(let error) {
+                if diagnose && error.code != .cancelled {
+                    ChatDiagnostics.shared.record(.network, api: self, code: error.code.rawValue, id: requestID)
+                }
+                throw error
+            }
+        }
+        var (data, raw) = try await transmit(request)
+        if let generation, raw.statusCode == 401 {
             try await tokens.handleUnauthorized(data: data, generation: generation,
                 header: request.value(forHTTPHeaderField: "Authorization"), canRetry: true)
             request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization")
-            (data, raw) = try await URLSession.shared.data(for: request)
-            if (raw as? HTTPURLResponse)?.statusCode == 401 {
+            (data, raw) = try await transmit(request)
+            if raw.statusCode == 401 {
                 try await tokens.handleUnauthorized(data: data, generation: generation, header: nil, canRetry: false)
             }
         }
         if needsToken { _ = try await authorization(generation) }
-        guard let response = raw as? HTTPURLResponse else { throw DestinationAPIError.response }
+        let response = raw
         guard (200..<300).contains(response.statusCode) else {
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let details = envelope?["data"] as? [String: Any]
@@ -384,10 +403,18 @@ struct DestinationAPI {
             } else {
                 text = nil
             }
+            if diagnose {
+                ChatDiagnostics.shared.record(text == "SESSION_CONFLICT" ? .conflict : .service,
+                    api: self, code: response.statusCode, id: requestID)
+            }
             throw DestinationAPIError.http(response.statusCode, text)
         }
         if response.statusCode == 204, let noContent { return noContent }
-        return try decode(data)
+        do { return try decode(data) }
+        catch {
+            if diagnose { ChatDiagnostics.shared.record(.response, api: self, id: requestID) }
+            throw error
+        }
     }
 
     private func decode<Value: Decodable>(_ data: Data) throws -> Value {

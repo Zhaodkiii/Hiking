@@ -181,6 +181,7 @@ struct HikingRecordingView: View {
     @State private var detent = middle
     @State private var drawerDismissing = false
     @State private var drawerOpen = false
+    @State private var recordingVisible = false
     @State private var mapPhoto: ChatPreviewSelection?
     #if DEBUG
     @State private var pickingTestHike = false
@@ -214,7 +215,6 @@ struct HikingRecordingView: View {
     @State private var returnToRecording = false
     @State private var confirmDiscard = false
     @State private var finishIssue: String?
-    @State private var endAtCheckpoint = true
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
     @AppStorage("hiking.recording.screenOn") private var screenOn = false
@@ -245,18 +245,25 @@ struct HikingRecordingView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
         .onAppear {
+            recordingVisible = true
             updateMapMonitoring()
             updateScreen()
         }
         .sheet(isPresented: $drawerOpen, onDismiss: {
             // UIKit also dismisses the sheet when its whole host is removed.
             // Only a transition we initiated can have a pending action.
-            guard drawerDismissing else { return }
+            guard drawerDismissing else {
+                if recordingVisible && !closing && !drawerOpen { updateDrawerVisibility() }
+                return
+            }
             drawerDismissing = false
             if closing { onClose() }
             else { updateDrawerVisibility() }
         }) {
             presentations(recordingDrawer, host: .drawer)
+                .modifier(RecordingTakeoverAlert(live: live, recording: session,
+                    available: drawerOpen && !drawerDismissing && !closing && mapPhoto == nil &&
+                        !cameraOpen && !confirmDiscard && !confirmClosePhoto && !liveCoversDrawer))
         }
         .onChange(of: live.sheet?.id, initial: true) {
             live.attachSheet(to: drawerOpen ? .drawer : .map)
@@ -282,7 +289,6 @@ struct HikingRecordingView: View {
         .onChange(of: session.phase) { _, new in
             updateScreen()
             updateMapMonitoring()
-            endAtCheckpoint = true
             // Keep the current presenter alive while showing the saved detail.
             if new == .ready, case .completion? = live.sheet { return }
             let preferred = HikingDrawer.preferred(for: new)
@@ -307,6 +313,7 @@ struct HikingRecordingView: View {
             updateMapMonitoring()
         }
         .onDisappear {
+            recordingVisible = false
             session.setMapVisible(false)
             UIApplication.shared.isIdleTimerDisabled = false
         }
@@ -742,34 +749,9 @@ struct HikingRecordingView: View {
                         stat(climb, L10n.ui("爬升 · m"), size: 26)
                     }
                 }
-                if (paused || expanded), !session.usingTestTrack,
-                   let owner = photoCloud?.publicationOwner, owner == destinationAPI?.accountID {
-                    RecordingLiveShareToggle(live: live, placeDetails: false)
-                        .environmentObject(session)
-                        .font(.footnote).padding(.horizontal, 12)
-                }
-                if paused {
-                    if session.restoredOnLaunch, let checkpoint = session.recoveredCheckpoint {
-                        Toggle(isOn: $endAtCheckpoint) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.ui("按上次记录时间结束")).font(.footnote)
-                                Text(checkpoint.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    if session.pauseReason == .storageError {
-                        Text(L10n.ui("请检查本机剩余空间，再长按红色停止按钮重试。"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if expanded && session.restoredOnLaunch {
-                        Text(L10n.ui("继续将开启新轨迹段，暂停期间不计入运动时间。"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button(L10n.ui("查看轨迹")) { updateDrawerDetent(Self.low) }
-                            .buttonStyle(.bordered)
-                    }
+                if paused && session.pauseReason == .storageError {
+                    Text(L10n.ui("请检查本机剩余空间，再长按红色停止按钮重试。"))
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if expanded || !paused || session.pauseReason == .user {
                     if (paused || !expanded) && session.elevationProfile.samples.isEmpty {
@@ -777,9 +759,6 @@ struct HikingRecordingView: View {
                     } else {
                         HikingElevationChart(profile: session.elevationProfile, compact: !expanded)
                     }
-                }
-                if expanded {
-                    routeControls
                 }
                 if let notice = session.capacityNotice {
                     Text(notice).font(.footnote).foregroundStyle(.orange)
@@ -836,40 +815,6 @@ struct HikingRecordingView: View {
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         }.padding(.bottom, 8)
-    }
-
-    private var routeControls: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Label(L10n.ui("海拔 · m"), systemImage: "mountain.2")
-                Text(session.elevationProfile.samples.last.map { String(format: "%.0f", $0.altitude) } ?? L10n.ui("数据不足"))
-                    .monospacedDigit().bold()
-                Spacer()
-                Text(L10n.ui("近期坡度 · %"))
-                Text(session.elevationProfile.recentGrade.map { String(format: "%+.1f", $0) } ?? L10n.ui("数据不足"))
-                    .monospacedDigit().bold()
-            }.font(.footnote)
-            Divider()
-            row("point.topleft.down.to.point.bottomright.curvepath",
-                session.mapReferenceID == nil ? L10n.ui("选择参考线路") : L10n.ui("管理跟线"),
-                session.mapReferenceID == nil ? L10n.ui("选线路") : session.recordingRouteName) {
-                    live.present(.routes)
-                }
-                .accessibilityIdentifier("recording.drawer.route")
-            if session.mapReferenceID != nil {
-                HStack {
-                    Text(session.referenceReversed ? L10n.ui("反向跟线") : L10n.ui("按原方向跟线"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L10n.ui("查看全线")) {
-                        updateDrawerDetent(Self.low)
-                        overviewID += 1
-                    }.buttonStyle(.bordered)
-                }
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
     }
 
     private func metricTile(_ value: String, _ title: String) -> some View {
@@ -1060,14 +1005,14 @@ struct HikingRecordingView: View {
 
     private func finishButton() -> some View {
         RecordingFinishControl {
-            saveHike(publish: session.broadcast.isPublic)
+            saveHike()
         }
     }
 
-    private func saveHike(publish: Bool) {
+    private func saveHike() {
         guard live.sheet == nil, session.canResume, session.phase == .paused else { return }
-        let shouldPublish = publish && !session.usingTestTrack
-        if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
+        let shouldPublish = !session.usingTestTrack
+        if let record = session.finish() {
             finishIssue = nil
             if shouldPublish, record.pointCount > 1, let api = destinationAPI, let account = api.accountID,
                let cloud = photoCloud, account == cloud.publicationOwner {

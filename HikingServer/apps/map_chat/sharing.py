@@ -1,5 +1,6 @@
 """Only opaque leases and short-lived samples go to the shared cache."""
 
+import logging
 import re
 import time
 from collections import Counter
@@ -30,6 +31,7 @@ from .core import (
 )
 from .models import Area, Author, Restriction, Room
 
+logger = logging.getLogger(__name__)
 CACHE = caches["map_chat"]
 TTL = {"avatar": 90, "anonymous": 120, "team": 120}
 INTERVAL = {"avatar": 60, "anonymous": 30, "team": 60}
@@ -530,6 +532,19 @@ def handle(op, request, body, **kwargs):
     if op.endswith("Start"):
         if body["policy_version"] != POLICY:
             fail("POLICY_CHANGED", 409)
+        # Mobile JWTs identify a trusted installation independently of the process.
+        # Keep legacy clients without an installation on the existing takeover path.
+        installation = None
+        if kind == "team" and request.auth:
+            from accounts.models import AccountDeviceSession
+            from accounts.services.device_session_service import DeviceSessionService
+
+            claims = DeviceSessionService._claims_from_validated_token(request.auth)
+            if claims.get("device_session_id"):
+                installation = AccountDeviceSession.objects.filter(
+                    pk=claims["device_session_id"], user=user, status=AccountDeviceSession.Status.ACTIVE,
+                    trusted_device__is_revoked=False,
+                ).values_list("trusted_device_id", flat=True).first()
         previous = CACHE.get("im:lease:" + current) if current else None
         if previous and (
             previous["reply"]["lease_until"] <= now()
@@ -537,10 +552,19 @@ def handle(op, request, body, **kwargs):
         ):
             previous = None
         if previous and previous["client"] == str(body["client_session_id"]) and previous["room"] == str(rid):
+            if previous.get("installation") is not None and previous["installation"] != installation:
+                fail("SESSION_CONFLICT", 409)
             return previous["reply"]
         if kind in ("avatar", "team") and CACHE.get(f"im:closed:{kind}:{user.pk}:{body['client_session_id']}"):
             fail("STALE_SESSION", 409)
-        if previous and not body["takeover"]:
+        same_installation = (
+            installation is not None and previous is not None
+            and previous.get("installation") == installation
+        )
+        if previous and not body["takeover"] and not same_installation:
+            if kind == "team":
+                reason = "other_device" if installation and previous.get("installation") else "unknown_device"
+                logger.warning("im.team sharing_conflict reason=%s", reason)
             fail("SESSION_CONFLICT", 409)
         if current:
             if previous and kind in ("avatar", "team"):
@@ -583,6 +607,10 @@ def handle(op, request, body, **kwargs):
             room_rev=room.revision,
         )
         if trail:
+            lease["installation"] = installation
+            if body.get("map_visible") and trail.organizer_id == user.pk and not trail.map_consent:
+                trail.map_consent = uuid4()
+                trail.save(update_fields=["map_consent"])
             ensure_map_nonce(lease)
             lease["member_epoch"] = room.member.membership_epoch
             lease["follow_window"] = "duration_minutes" not in body

@@ -214,20 +214,21 @@ struct LiveMapComments: View {
     let inspect: (ChatAuthor) -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
     @AccessibilityFocusState private var reading: String?
     @State private var feed = LiveCommentFeed()
     @State private var active = false
     @State private var dragging = false
-    @State private var contentHeight: CGFloat = 104
+    @State private var contentHeight: CGFloat = 184
     @State private var dirty = false
     @State private var scroll = ScrollPosition(edge: .bottom)
 
     @Environment(\.recordingMapPresented) private var covered
     private var running: Bool { !covered && enabled && active && !suspended && phase == .active && !session.viewingImage }
     private var height: CGFloat {
-        let maximum: CGFloat = typeSize.isAccessibilitySize ? 104 : 72
+        let maximum: CGFloat = vertical == .compact ? 72 : typeSize.isAccessibilitySize ? 104 : 184
         return min(maximum, contentHeight, heightLimit)
     }
 

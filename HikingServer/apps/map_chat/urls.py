@@ -149,6 +149,16 @@ def dispatch_operation(op, request, body, **params):
 
 
 def run(op, request, body, **params):
+    if op == "clientDiagnostics":
+        # No receipts or free-form payloads. Suppress retries if the acknowledgement was lost.
+        cache = caches["map_chat"]
+        for event in body["events"]:
+            if cache.add(f"im:diag:{request.user.pk}:{event['request_id']}", 1, timeout=86400):
+                logger.warning(
+                    "im.client kind=%s code=%d occurred_at=%d client_request=%s",
+                    event["kind"], event["code"], event["timestamp"], event["request_id"],
+                )
+        return {"ok": True}
     # A live fix must not create a persistent receipt (or a 31-day digest of GPS data).
     # Live sessions use client_session_id, generation and monotone seq in the expiring cache.
     if op.startswith(("anonymous", "avatar", "team")) and op.endswith(("Start", "Update", "Stop")):
@@ -333,6 +343,7 @@ class Endpoint(APIView):
         if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
             fail("PAYLOAD_TOO_LARGE", 413)
         if op in (personal.OPS | collaboration.OPS) or op in {
+            "clientDiagnostics",
             "avatarNearby",
             "avatarLinks",
             "send",
@@ -348,7 +359,8 @@ class Endpoint(APIView):
             cache = caches["map_chat"]
             key = f"rate:{op}:{request.user.pk}:{int(now().timestamp())//60}"
             cache.add(key, 0, timeout=90)
-            if cache.incr(key) > (10 if op == "report" else 30 if op == "searchMessages" else 60):
+            limit = {"clientDiagnostics": 4, "report": 10, "searchMessages": 30}.get(op, 60)
+            if cache.incr(key) > limit:
                 fail("RATE_LIMITED", 429, retry_after=60)
         body = parse(request, definition, params)
         result = run(op, request, body, **params)

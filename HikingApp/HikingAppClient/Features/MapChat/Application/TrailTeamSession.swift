@@ -436,7 +436,7 @@ final class TrailTeamSession {
         notice = L10n.ui("队伍已结束或权限已变更。个人记录和跟线继续。")
     }
 
-    func startSharing(takeover: Bool = false) async throws {
+    func startSharing(takeover: Bool = false, waitForPreviousStop: Bool = false, defaultMapVisibility: Bool = false) async throws {
         guard recording else { throw TeamError(L10n.ui("请在徒步记录中开启队内共享。")) }
         guard !starting, !sharing, let current = team else { return }
         let client = try api
@@ -444,10 +444,18 @@ final class TrailTeamSession {
         shareID = id
         starting = true
         defer { if id == shareID { starting = false } }
+        // Automatic entry can overlap the previous team's asynchronous stop.
+        if waitForPreviousStop {
+            for pending in Array(withdrawals.values) { await pending.value }
+            guard shareID == id, team?.id == current.id, !Task.isCancelled else {
+                throw CancellationError()
+            }
+        }
         // Never create a second lease while a stop for this account is still outstanding.
         guard withdrawals.isEmpty else { throw TeamError(L10n.ui("正在停止上次共享，请稍后再试。")) }
         let body = ChatTeamStartBody(clientSessionId: id.uuidString.lowercased(), takeover: takeover,
-            policyVersion: 1, memberRevision: current.memberRevision, itineraryRevision: current.itineraryRevision)
+            policyVersion: 1, mapVisible: defaultMapVisibility && current.isLeader ? true : nil,
+            memberRevision: current.memberRevision, itineraryRevision: current.itineraryRevision)
         let lease: ChatSession = try await request {
             try await client.post("teams/\(current.id)/live/", body: body)
         }
@@ -456,6 +464,9 @@ final class TrailTeamSession {
             throw CancellationError()
         }
         self.lease = lease
+        if defaultMapVisibility && current.isLeader {
+            team?.mapEnabled = true
+        }
         sequence = 0
         locationService.beginUploads()
         sendLocation()

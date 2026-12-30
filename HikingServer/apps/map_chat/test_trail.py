@@ -89,6 +89,81 @@ class TrailTests(Base, TestCase):
         self.call(root + "positions/", status=403)
         self.call(self.detail, status=403)
 
+    def test_same_installation_restarts_team_sharing_without_takeover(self):
+        from accounts.services.device_session_service import DeviceSessionService
+
+        path = f"teams/{self.team['plan_id']}/live/"
+        body = dict(takeover=False, policy_version=1, member_revision=self.team["member_revision"],
+                    itinerary_revision=self.team["itinerary_revision"])
+        self.api.force_authenticate(user=None)
+        first_device = uid()
+
+        def login_device(device):
+            auth = DeviceSessionService.activate_and_issue_tokens(
+                user=self.a, bundle_id="cn.zhaodk.test", device_id=device,
+            )
+            self.api.credentials(HTTP_AUTHORIZATION="Bearer " + auth["access_token"])
+
+        login_device(first_device)
+        original = self.call(path, dict(body, client_session_id=uid()))
+        login_device(first_device)
+        next_client = uid()
+        restarted = self.call(path, dict(body, client_session_id=next_client))
+        self.assertNotEqual(original["session_id"], restarted["session_id"])
+        self.call(path + original["session_id"] + "/", method="delete")
+        self.call(path + restarted["session_id"] + "/", dict(
+            generation=restarted["generation"], seq="1", sampled_at=now().isoformat(),
+            member_revision=body["member_revision"], point=dict(lon=110, lat=30), accuracy_m=10,
+        ), method="put")
+
+        login_device(uid())
+        self.call(path, dict(body, client_session_id=next_client), status=409)
+        with self.assertLogs("map_chat.sharing", level="WARNING") as logs:
+            self.call(path, dict(body, client_session_id=uid()), status=409)
+        self.assertIn("other_device", logs.output[0])
+        self.call(path, dict(body, client_session_id=uid(), takeover=True))
+
+    def test_missing_device_proof_never_silently_takes_over(self):
+        path = f"teams/{self.team['plan_id']}/live/"
+        body = dict(takeover=False, policy_version=1, member_revision=self.team["member_revision"],
+                    itinerary_revision=self.team["itinerary_revision"])
+        self.call(path, dict(body, client_session_id=uid()))
+        with self.assertLogs("map_chat.sharing", level="WARNING") as logs:
+            self.call(path, dict(body, client_session_id=uid()), status=409)
+        self.assertIn("unknown_device", logs.output[0])
+
+    def test_diagnostics_only_accept_bounded_categories_and_deduplicate(self):
+        path = "client-diagnostics/"
+        event = dict(kind="network", code=-1009, timestamp=int(now().timestamp()), request_id=uid())
+        self.login(None)
+        self.call(path, dict(events=[event]), status=401)
+        self.login(self.a)
+        with self.assertLogs("map_chat.urls", level="WARNING") as logs:
+            for _ in range(2):
+                self.assertTrue(self.call(path, dict(events=[event]))["ok"])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(event["request_id"], logs.output[0])
+        self.assertIn("code=-1009", logs.output[0])
+        self.call(path, dict(events=[dict(event, location="private")]), status=400)
+        self.call(path, dict(events=[event] * 21), status=400)
+        self.call(path, dict(events=[event]), status=429)
+
+    def test_default_member_card_visibility_waits_for_fresh_leader_position(self):
+        path = f"teams/{self.team['plan_id']}/live/"
+        body = dict(takeover=False, policy_version=1, member_revision=self.team["member_revision"],
+                    itinerary_revision=self.team["itinerary_revision"], map_visible=True)
+        lease = self.call(path, dict(body, client_session_id=uid()))
+        state = self.call(self.detail)
+        self.assertTrue(state["map_enabled"])
+        self.assertFalse(state["map_visible"])
+        self.call(path + lease["session_id"] + "/", dict(
+            generation=lease["generation"], seq="1", sampled_at=now().isoformat(),
+            member_revision=body["member_revision"], point=dict(lon=110, lat=30), accuracy_m=10,
+        ), method="put")
+        self.assertTrue(self.call(self.detail)["map_visible"])
+        self.call(self.detail, dict(action="map_visibility", map_visible=False))
+        self.assertFalse(self.call(self.detail)["map_enabled"])
+
     def test_transfer(self):
         self.approve()
         self.login(self.b)

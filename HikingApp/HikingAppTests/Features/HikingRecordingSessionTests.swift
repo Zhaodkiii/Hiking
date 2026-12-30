@@ -746,7 +746,7 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         try store.execute("DROP TRIGGER fail_finish")
         let restored = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: root)
         let checkpoint = try XCTUnwrap(restored.recoveredCheckpoint)
-        let saved = try XCTUnwrap(restored.finish(atLastCheckpoint: true))
+        let saved = try XCTUnwrap(restored.finish())
         XCTAssertEqual(saved.endedAt, checkpoint)
         XCTAssertNil(saved.movingSeconds)
         XCTAssertFalse(saved.hasElevation)

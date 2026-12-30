@@ -1,8 +1,9 @@
 import CoreLocation
+import Foundation
 import Observation
 
-/// Ephemeral interaction state only. Never writes chat data to the track or
-/// creates another recorder. ChatRuntime owns the one current room and drafts.
+/// Recording-scoped interaction and the last selected channel. ChatRuntime
+/// owns the current chat room and drafts, independently of the GPS track.
 @MainActor @Observable
 final class RecordingLiveSession {
     let session = ConversationSession()
@@ -124,36 +125,164 @@ final class RecordingLiveSession {
         return !joined || (activeTeam && roomID == automaticTeamRoom && room != nil)
     }
 
-    enum EntryChannel {
+    enum EntryChannel: Codable {
         case place(ChatDiscovery)
         case team(String)
+        case off
     }
 
     // Transfer the explicit channel only after GPS recording starts. Never transfer a lease.
-    struct MapEntry {
+    struct MapEntry: Codable {
         let account: Int64
         let channel: EntryChannel
         let comments: Bool
+        var associatedTeamID: String? = nil
     }
     var mapEntry: MapEntry?
+    @ObservationIgnored private var channelMemoryKey: String?
+
+    func bindChannelMemory(recording: HikingRecordingSession, account: Int64) {
+        guard let activity = recording.liveRecordID else { return }
+        channelMemoryKey = "hiking.recording.channel.\(account).\(activity)"
+    }
+
+    private func rememberChannel() {
+        guard let key = channelMemoryKey, let account = runtime?.destinationAPI.accountID,
+              let room else { return }
+        let channel: EntryChannel
+        if activeTeam, let id = team.team?.id {
+            channel = .team(id)
+        } else if inPlace, let place = lastPlace, place.id == room.id {
+            channel = .place(place)
+        } else {
+            return
+        }
+        let entry = MapEntry(account: account, channel: channel, comments: commentsEnabled,
+                             associatedTeamID: inPlace ? team.team?.id : nil)
+        if let data = try? JSONEncoder().encode(entry) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private func rememberInteractionOff() {
+        guard let key = channelMemoryKey, let account = runtime?.destinationAPI.accountID,
+              let data = try? JSONEncoder().encode(MapEntry(account: account, channel: .off, comments: false)) else {
+            forgetChannel()
+            return
+        }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    private func forgetChannel() {
+        if let key = channelMemoryKey { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    private var rememberedChannel: MapEntry? {
+        guard let key = channelMemoryKey, let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(MapEntry.self, from: data)
+    }
+
+    var takeoverTeam: String?
+
+    func shareTeamID(_ recording: HikingRecordingSession) -> String? {
+        guard joined, !explicitlyOff, recording.phase == .recording,
+              recording.mapAuthorization == .authorizedAlways else { return nil }
+        return team.team?.id
+    }
+
+    func startTeamSharing(_ id: String, recording: HikingRecordingSession,
+                          runtime: ChatRuntime, takeover: Bool = false) async {
+        var delay = 2
+        while !Task.isCancelled, shareTeamID(recording) == id, !team.sharing,
+              self.runtime === runtime {
+            if takeover {
+                guard !runtime.offline, runtime.destinationAPI.cloudAllowed() else {
+                    team.notice = RecordingDiscoveryIssue.offline.message
+                    return
+                }
+            } else if !(await runtime.waitForRecordingCloud()) { return }
+            guard shareTeamID(recording) == id, self.runtime === runtime else { return }
+            do {
+                team.updateLocation(recording.location)
+                try await team.startSharing(takeover: takeover, waitForPreviousStop: true, defaultMapVisibility: true)
+                return
+            } catch DestinationAPIError.http(409, "SESSION_CONFLICT") {
+                if !Task.isCancelled, shareTeamID(recording) == id, !team.sharing { takeoverTeam = id }
+                return
+            } catch {
+                guard !Task.isCancelled, shareTeamID(recording) == id,
+                      !(error is CancellationError) else { return }
+                // Never replay a takeover against a possibly different device after a network failure.
+                if takeover || !Self.transient(error) {
+                    team.notice = RecordingDiscoveryIssue.classify(error, cloudBlocked: !runtime.destinationAPI.cloudAllowed()).message
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 30)
+            }
+        }
+    }
+
+    private static func transient(_ error: Error) -> Bool {
+        if case DestinationAPIError.http(500...599, _) = error { return true }
+        guard let url = error as? URLError else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
+                .cannotConnectToHost, .dnsLookupFailed].contains(url.code)
+    }
 
     func autoEnter(recording: HikingRecordingSession, runtime: ChatRuntime) async {
         let api = runtime.destinationAPI
         guard let account = api.accountID else { return }
         team.bind(runtime)
-        if let entry = mapEntry {
-            mapEntry = nil
-            if entry.account == account, recording.phase == .recording, canAutoEnter, !joined {
-                do {
-                    switch entry.channel {
-                    case .place(let place): try await enter(place, runtime: runtime)
-                    case .team(let id): try await enterTeam(id, runtime: runtime)
-                    }
-                    commentsEnabled = entry.comments
-                } catch {
-                    if !Task.isCancelled { notice = error.localizedDescription }
-                }
+        bindChannelMemory(recording: recording, account: account)
+        while let entry = mapEntry ?? rememberedChannel, canAutoEnter, !joined,
+              recording.canResume, !Task.isCancelled, runtime.destinationAPI.accountID == account {
+            guard entry.account == account else { mapEntry = nil; break }
+            if case .off = entry.channel {
+                mapEntry = nil
+                explicitlyOff = true
                 return
+            }
+            guard await runtime.waitForRecordingCloud(), canAutoEnter, !joined, recording.canResume else { return }
+            let explicit = mapEntry != nil
+            mapEntry = nil
+            do {
+                switch entry.channel {
+                case .off: return
+                case .place(let place):
+                    if let id = entry.associatedTeamID, team.team?.id != id {
+                        try await team.list()
+                        if let current = team.items.first(where: { $0.id == id }) {
+                            team.enter(current)
+                        }
+                    }
+                    try await enter(place, runtime: runtime)
+                case .team(let id):
+                    if !explicit {
+                        try await team.list()
+                        guard team.items.contains(where: { $0.id == id }) else {
+                            forgetChannel()
+                            break
+                        }
+                    }
+                    try await enterTeam(id, runtime: runtime)
+                }
+                guard joined else { break }
+                commentsEnabled = entry.comments
+                rememberChannel()
+                return
+            } catch {
+                if Task.isCancelled { return }
+                if case DestinationAPIError.http(let status, _) = error, [403, 404, 410].contains(status) {
+                    forgetChannel()
+                    break
+                }
+                if !Self.transient(error) {
+                    notice = RecordingDiscoveryIssue.classify(error, cloudBlocked: !api.cloudAllowed()).message
+                    return
+                }
+                if explicit && mapEntry == nil { mapEntry = entry }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
         var nextTeamCheck = Date.distantPast
@@ -163,6 +292,7 @@ final class RecordingLiveSession {
                 canAutoEnter && runtime.activeRoom?.id == roomID
         }
         while !Task.isCancelled, recording.phase == .recording, runtime.destinationAPI.accountID == account {
+            guard await runtime.waitForRecordingCloud() else { return }
             if ready(), !joined, Date() >= nextTeamCheck {
                 let key = generation
                 do {
@@ -265,12 +395,15 @@ final class RecordingLiveSession {
     private func activate(_ opened: ChatRoom) {
         title = opened.title
         roomID = opened.id
+        skippedPlace = false
         explicitlyOff = false
         commentsEnabled = !hiddenComments.contains(opened.id)
         session.draftReply = replies[opened.id]
+        rememberChannel()
     }
 
     func disableInteraction() {
+        rememberInteractionOff()
         explicitlyOff = true
         closeMapInteraction()
     }
@@ -292,10 +425,14 @@ final class RecordingLiveSession {
 
     func removeTeamChannel() {
         routeNotice = false
-        if activeTeam { discardPhoto(); clearRoom() }
+        if activeTeam { forgetChannel(); discardPhoto(); clearRoom() }
+        else if inPlace { rememberChannel() }
     }
 
     func endSession() {
+        forgetChannel()
+        takeoverTeam = nil
+        channelMemoryKey = nil
         skippedPlace = false
         closeMapInteraction()
         pendingInvite = nil
@@ -506,6 +643,7 @@ final class RecordingLiveSession {
     }
 
     func leave() {
+        rememberInteractionOff()
         skippedPlace = true
         lastPlace = nil
         confirmingExit = false
@@ -618,5 +756,19 @@ extension ChatDiscovery {
 extension ChatDiscoveryPage {
     nonisolated var insidePlace: ChatDiscovery? {
         items.first { $0.match == "inside" && $0.state == "open" }
+    }
+}
+
+extension ChatRuntime {
+    func waitForRecordingCloud() async -> Bool {
+        if offline || !destinationAPI.cloudAllowed() {
+            ChatDiagnostics.shared.record(.cloudWait, api: destinationAPI)
+        }
+        var wait = 500
+        while !Task.isCancelled && (offline || !destinationAPI.cloudAllowed()) {
+            do { try await Task.sleep(for: .milliseconds(wait)) } catch { return false }
+            wait = min(5000, wait * 2)
+        }
+        return !Task.isCancelled
     }
 }

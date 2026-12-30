@@ -4,7 +4,6 @@ struct RecordingLiveShareToggle: View {
     let live: RecordingLiveSession
     @EnvironmentObject private var recording: HikingRecordingSession
 
-    var placeDetails = true
     @State private var confirming = false
     @Environment(\.appFeedback) private var feedback
 
@@ -21,24 +20,22 @@ struct RecordingLiveShareToggle: View {
                 catch { broadcast.stop(); live.sharing.stop(); reportShareFailure() }
             }
         })) {
-            if placeDetails {
-                PlaceLabel(L10n.ui("公开本次徒步"), icon: "globe", hint: L10n.ui("包含完整轨迹、标记和照片"))
-            } else { Text(L10n.ui("公开本次徒步")) }
+            PlaceLabel(L10n.ui("公开本次徒步"), icon: "globe", hint: L10n.ui("包含完整轨迹、标记和照片"))
         }
-        .padding(.vertical, placeDetails ? 12 : 0)
-        .disabled(!recording.canResume || (placeDetails && !broadcast.isPublic && !live.canShareInPlace))
+        .padding(.vertical, 12)
+        .disabled(!recording.canResume || (!broadcast.isPublic && !live.canShareInPlace))
         .alert(L10n.ui("公开本次徒步？"), isPresented: $confirming) {
             Button(L10n.ui("取消"), role: .cancel) {}
             Button(L10n.ui("公开")) {
                 do {
                     try broadcast.start(recording)
-                    if placeDetails { live.sharing.start() }
+                    live.sharing.start()
                 } catch { reportShareFailure() }
             }
         } message: {
-            Text((placeDetails ? L10n.ui("将同时开启位置共享。") : "") + L10n.ui("共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。"))
+            Text(L10n.ui("将同时开启位置共享。") + L10n.ui("共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。"))
         }
-        if placeDetails && broadcast.isPublic {
+        if broadcast.isPublic {
             Divider()
             HStack {
                 PlaceLabel(L10n.ui("同步间隔"), icon: "clock",

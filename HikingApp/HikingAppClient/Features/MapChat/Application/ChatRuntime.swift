@@ -470,7 +470,7 @@ final class ChatRuntime {
 
     func stop(logout: Bool = false) {
         if logout || disabled { recordingTeam?.close() }
-        if logout { imageMonitor.cancel() }
+        if logout { imageMonitor.cancel(); ChatDiagnostics.shared.clear(destinationAPI) }
         for draft in imageDrafts.values {
             draft.cancel()
             draft.removed = logout

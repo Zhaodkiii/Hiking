@@ -139,6 +139,7 @@ final class HomeMarkerView: MKAnnotationView {
     private var beforeSelection: MKMapRect?
     private var showingSelection = false
     private var searchPan = false
+    private var expandedPlaceID: String?
 
     func update(_ map: MKMapView, input: HomeMapBrowse, animated: Bool) {
         // Keep the search camera separate from the underlying home overview.
@@ -155,6 +156,7 @@ final class HomeMarkerView: MKAnnotationView {
         }
         if let search = input.search {
             if beforeSearch == nil {
+                expandedPlaceID = nil
                 beforeSearch = map.visibleMapRect
                 reportRegion = false
                 savePan = false
@@ -164,6 +166,7 @@ final class HomeMarkerView: MKAnnotationView {
             return
         }
         if let original = beforeSearch {
+            expandedPlaceID = nil
             beforeSearch = nil
             searchFrame = nil
             beforeSelection = nil
@@ -194,6 +197,7 @@ final class HomeMarkerView: MKAnnotationView {
             }
         }
         if reset != input.reset {
+            expandedPlaceID = nil
             reset = input.reset
             userFramed = false
             framedOverview = false
@@ -202,6 +206,7 @@ final class HomeMarkerView: MKAnnotationView {
         }
         guard map.bounds.width > 0, map.bounds.height > 0 else { return }
         if let target = input.location, target.id != locationID {
+            expandedPlaceID = nil
             if input.region != nil { UserDefaults.standard.removeObject(forKey: HomeMapLaunch.historyKey) }
             locationID = target.id
             userFramed = true
@@ -259,6 +264,7 @@ final class HomeMarkerView: MKAnnotationView {
     }
 
     func beganPan() {
+        expandedPlaceID = nil
         if beforeSearch != nil { searchPan = true; return }
         interrupt()
         savePan = true
@@ -267,7 +273,21 @@ final class HomeMarkerView: MKAnnotationView {
         reportRegion = true
     }
 
-    func select(_ marker: HomeMarker, input: HomeMapBrowse) {
+    func select(_ marker: HomeMarker, on map: MKMapView, input: HomeMapBrowse, animated: Bool) {
+        if marker.pin.style == .dot {
+            // Use the same region reporting as a pan, so the zoomed window reloads.
+            beganPan()
+            expandedPlaceID = marker.pin.id
+            let current = map.visibleMapRect
+            let visible = Self.visibleArea(map, bottom: input.bottom)
+            let target = MKMapPoint(marker.coordinate)
+            let zoom = 3.0
+            let rect = MKMapRect(x: target.x - current.width / (2 * zoom),
+                                 y: target.y - (visible.midY - current.minY) / zoom,
+                                 width: current.width / zoom, height: current.height / zoom)
+            map.setVisibleMapRect(rect, animated: animated)
+            return
+        }
         let groups = marker.pin.groups
         if groups.count == 1 { input.select(groups[0]) }
         else { input.choose(groups) }
@@ -411,7 +431,7 @@ final class HomeMarkerView: MKAnnotationView {
 
     private func render(_ map: MKMapView, input: HomeMapBrowse) {
         guard map.bounds.width > 0 else { return }
-        let pins = HomeMapPin.make(input.markerGroups, on: map, bottom: input.bottom)
+        let pins = HomeMapPin.make(input.markerGroups, on: map, bottom: input.bottom, preferredID: expandedPlaceID)
         let rect = map.visibleMapRect
         var badges: [(String, MKMapPoint)] = []
         let routes = pins.compactMap { pin -> HikingPublishedRoute? in

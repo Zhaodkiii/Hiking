@@ -94,7 +94,7 @@ nonisolated final class RecordingPermissionsTests: XCTestCase {
         let motion = MotionGrant()
         let access = RecordingMotionAccess(readStatus: { motion.status })
         let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory, motionAccess: access)
-        for status in [RecordingMotionAccess.Status.requestable, .denied, .unavailable] {
+        for status in [RecordingMotionAccess.Status.requestable, .denied] {
             motion.status = status
             session.startOrResumeFromButton()
             XCTAssertEqual(session.liveInteraction.sheet?.id, "locationAccess")
@@ -115,6 +115,25 @@ nonisolated final class RecordingPermissionsTests: XCTestCase {
         XCTAssertEqual(session.phase, .paused)
         motion.status = .allowed
         session.resume()
+        XCTAssertEqual(session.phase, .recording)
+        session.pause()
+    }
+
+    @MainActor func testUnavailableMotionAllowsGPSRecordingWithAlwaysLocation() {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = Locations()
+        manager.grant = .authorizedWhenInUse
+        let access = RecordingMotionAccess(readStatus: { .unavailable })
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory, motionAccess: access)
+        session.start()
+        XCTAssertEqual(session.phase, .ready)
+        manager.grant = .authorizedAlways
+        session.startOrResumeFromButton()
+        XCTAssertNil(session.liveInteraction.sheet)
+        XCTAssertEqual(session.phase, .recording)
+        session.pause()
+        session.startOrResumeFromButton()
         XCTAssertEqual(session.phase, .recording)
         session.pause()
     }

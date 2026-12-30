@@ -103,6 +103,7 @@ final class RecordingMotionAccess: ObservableObject {
     enum Status { case unavailable, requestable, denied, allowed }
     private let readStatus: @MainActor () -> Status
     var status: Status { readStatus() }
+    var permitsRecording: Bool { status == .allowed || status == .unavailable }
     var onRefresh: (() -> Void)?
 
     init(readStatus: @escaping @MainActor () -> Status = RecordingMotionAccess.systemStatus) {
@@ -129,8 +130,8 @@ final class RecordingMotionAccess: ObservableObject {
         switch grant {
         case .authorized: return .allowed
         case .notDetermined: return .requestable
-        case .denied: return .denied
-        default: return .unavailable
+        case .denied, .restricted: return .denied
+        @unknown default: return .denied
         }
     }
 
