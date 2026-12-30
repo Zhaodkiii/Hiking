@@ -41,7 +41,7 @@ struct TeamEntranceView: View {
                 HStack(spacing: 2) {
                     Text(live.teamOnMap ? L10n.ui("切换队伍") : L10n.ui("加入队伍")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if !live.explicitlyOff {
+                    if recordingMode && !live.explicitlyOff {
                         Menu {
                             Button(L10n.ui("关闭全部互动"), systemImage: "power", role: .destructive) { closing = true }
                         } label: { TeamPanelIcon(symbol: "ellipsis") }
@@ -109,7 +109,7 @@ struct TeamEntranceView: View {
         .navigationDestination(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
             if let inspecting, let live {
                 ScrollView {
-                    NearbyTeamCard(completed: { self.inspecting = nil; completed() }, team: inspecting, live: live).padding()
+                    NearbyTeamCard(enterTeam: enter, completed: { self.inspecting = nil; completed() }, team: inspecting, live: live).padding()
                 }.navigationTitle(L10n.ui("附近队伍")).toolbar(.visible, for: .navigationBar)
             }
         }

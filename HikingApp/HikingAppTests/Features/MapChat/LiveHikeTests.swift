@@ -108,8 +108,8 @@ nonisolated final class LiveHikeTests: XCTestCase {
                                 avatarRevision: "", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
         person.look = TrailLook(character: "Russell")
         let map = HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: [],
-            places: [], now: Date(), selectedID: .constant(nil), showTracks: false, mode: .terrain,
-            location: nil, recenter: 0, reduceMotion: true, home: .testLive)
+            places: [], now: Date(), selectedID: .constant(nil), showTracks: false, mode: .standard,
+            location: nil, recenter: 0, reduceMotion: true, home: .channel("fixture"))
         let panel = HikingLivePeoplePanel(layer: layer, profile: { _ in }, onDirect: { _,_ in })
         let host = UIHostingController(rootView: map.ignoresSafeArea().overlay(alignment: .bottom) {
             panel.environment(runtime)

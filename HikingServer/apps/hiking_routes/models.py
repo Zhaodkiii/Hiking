@@ -378,3 +378,27 @@ class CatalogRefreshRequest(models.Model):
     state = models.CharField(max_length=12, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True)
+
+
+class FieldSimulation(models.Model):
+    destination = models.OneToOneField(Destination, on_delete=models.CASCADE, related_name="simulation")
+    enabled = models.BooleanField(default=False)
+    visitors = models.PositiveSmallIntegerField(default=10)
+    hikers = models.PositiveSmallIntegerField(default=12)
+    teams = models.PositiveSmallIntegerField(default=3)
+    anonymous = models.PositiveSmallIntegerField(default=20)
+    generation = models.UUIDField(default=uuid4)
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    heartbeat = models.DateTimeField(null=True)
+    message = models.CharField(max_length=250, blank=True)
+    # Recovery journal. Only the independent worker writes this field.
+    sessions = models.JSONField(default=list)
+
+
+class FieldActor(models.Model):
+    scene = models.ForeignKey(FieldSimulation, on_delete=models.CASCADE)
+    slot = models.CharField(max_length=32)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["scene", "slot"], name="unique_field_actor_slot")]

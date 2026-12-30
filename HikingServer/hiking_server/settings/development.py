@@ -1,6 +1,7 @@
 """Only local commands read the workspace .env file."""
 import os
 from copy import deepcopy as _deepcopy
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values, load_dotenv
 
@@ -31,3 +32,13 @@ LOGGING["filters"]["local_beat_dispatch"] = {
 LOGGING["loggers"]["celery.beat"] = {
     "handlers": [], "propagate": True, "filters": ["local_beat_dispatch"],
 }
+
+# Only the dedicated local development stack may publish synthetic positions.
+_loopback = {"localhost", "127.0.0.1", "::1"}
+FIELD_SIMULATOR = (
+    os.getenv("HIKING_ISOLATED_SIMULATOR", "1") == "1"
+    and DATABASES["default"]["NAME"] == "hiking_local"  # noqa: F405
+    and DATABASES["default"]["HOST"] in _loopback  # noqa: F405
+    and urlsplit(IM_REDIS_URL).hostname in _loopback  # noqa: F405
+    and HIKING_OSS_ENV == "dev" and APNS_USE_SANDBOX  # noqa: F405
+)

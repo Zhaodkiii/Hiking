@@ -694,6 +694,7 @@ struct SupportMainCoordinatorView: View {
     }
 
     private func resetRecordingPresentation() {
+        recordingSession.liveInteraction.mapEntry = nil
         recordingSession.liveInteraction.resetSheetPresentation()
         recordingSession.clearPreparedPlan()
     }

@@ -6,7 +6,7 @@ struct HomeMapBrowse {
     let groups: [HomeExploreGroup]
     var density: [HomeDensity] = []
     let focus: String?
-    let live: Bool
+    let mode: HikingMapActivity
     let satellite: Bool
     let location: HikingHomeMapLocation?
     let reset: Int
@@ -23,6 +23,13 @@ struct HomeMapBrowse {
     var preview: HomeBrowsePreview? = nil
     var photoPin: HomePhotoPin? = nil
     var focusRoute: (String) -> Void = { _ in }
+
+    var live: Bool { mode == .live }
+
+    static func channel(_ id: String) -> Self {
+        .init(groups: [], focus: id, mode: .live, satellite: false, location: nil, reset: 0,
+              select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
+    }
 
     func handlePreviewTap(versionID: String?) {
         guard let preview else { return }

@@ -238,7 +238,7 @@ final class TrailTeamSession {
         let now = Date()
         let point: CLLocationCoordinate2D
         let source: String
-        if let location, CLLocationCoordinate2DIsValid(location.coordinate),
+        if recording, let location, CLLocationCoordinate2DIsValid(location.coordinate),
            (0...100).contains(location.horizontalAccuracy), (-2...30).contains(now.timeIntervalSince(location.timestamp)) {
             point = location.coordinate
             source = L10n.ui("附近")
@@ -250,7 +250,6 @@ final class TrailTeamSession {
             discoveryMessage = L10n.ui("等待定位或放大地图")
             return
         }
-        guard recording else { clearNearby(); return }
         let center = CLLocation(latitude: point.latitude, longitude: point.longitude)
         if let lastSearch, center.distance(from: lastSearch) > 1500 { nextNearby = .distantPast }
         if nearby.contains(where: { !$0.valid(at: now) }) { nearby.removeAll { !$0.valid(at: now) } }
@@ -265,7 +264,7 @@ final class TrailTeamSession {
             let page: NearbyTeamPage = try await api.get("plan-live/nearby/",
                 query: ["lat": coarse(point.latitude), "lon": coarse(point.longitude)])
             guard key == discoveryKey, !Task.isCancelled else { return }
-            let fresh = page.items.filter { $0.id != team?.id && $0.valid(at: Date()) }
+            let fresh = page.items.filter { (!recording || $0.id != team?.id) && $0.valid(at: Date()) }
             searchScope = source
             discoveryMessage = nil
             if nearby != fresh { nearby = fresh }

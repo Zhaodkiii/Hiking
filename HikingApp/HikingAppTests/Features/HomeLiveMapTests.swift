@@ -69,7 +69,7 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         let viewport = HomeMapViewport()
         var updates = 0
         func input(_ focus: String?) -> HomeMapBrowse {
-            HomeMapBrowse(groups: [], focus: focus, live: focus != nil, satellite: false, location: nil,
+            HomeMapBrowse(groups: [], focus: focus, mode: focus == nil ? .explore : .live, satellite: false, location: nil,
                           reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in updates += 1 }, closePreview: {})
         }
         func center(_ latitude: Double) {
@@ -110,7 +110,7 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         let viewport = HomeMapViewport()
         let map = MKMapView()
         var selected: [String] = []
-        let input = HomeMapBrowse(groups: groups, focus: nil, live: false, satellite: false, location: nil, reset: 0,
+        let input = HomeMapBrowse(groups: groups, focus: nil, mode: .explore, satellite: false, location: nil, reset: 0,
                                   select: { selected.append($0.id) }, choose: { _ in XCTFail() },
                                   updateArea: { _ in }, closePreview: {})
         for cluster in HomeMapCluster.make(groups, scale: 1) {
@@ -136,7 +136,7 @@ extension HomeLiveMapTests {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let viewport = HomeMapViewport()
         func input(_ focus: String? = nil) -> HomeMapBrowse {
-            HomeMapBrowse(groups: groups, focus: focus, live: false, satellite: false, location: nil,
+            HomeMapBrowse(groups: groups, focus: focus, mode: .explore, satellite: false, location: nil,
                           reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         }
         let start = try XCTUnwrap(a.homeStart)
@@ -181,11 +181,11 @@ extension HomeLiveMapTests {
         let a = try route("a"), b = try route("b")
         let c = try route("c", coordinates: "[[[117.02,31],[117.03,31.01]]]")
         let groups = HomeExploreGroup.make(routes: [a, b, c], places: [], layer: .routes, area: nil, distance: .all)
-        let home = HomeMapBrowse(groups: groups, focus: nil, live: false, satellite: false, location: nil,
+        let home = HomeMapBrowse(groups: groups, focus: nil, mode: .explore, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         let model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
                                          routes: [], places: [], now: Date(), selectedID: .constant(nil),
-                                         showTracks: false, mode: .terrain, location: nil, recenter: 0,
+                                         showTracks: false, mode: .standard, location: nil, recenter: 0,
                                          reduceMotion: true, home: home)
         let coordinator = model.makeCoordinator()
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -220,8 +220,8 @@ extension HomeLiveMapTests {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         var model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
                                          routes: [track], places: [], now: Date(), selectedID: .constant(track.versionId),
-                                         showTracks: true, mode: .terrain, location: nil, recenter: 0, reduceMotion: true,
-                                         home: HomeMapBrowse(groups: [], focus: track.id, live: false, satellite: false,
+                                         showTracks: true, mode: .standard, location: nil, recenter: 0, reduceMotion: true,
+                                         home: HomeMapBrowse(groups: [], focus: track.id, mode: .explore, satellite: false,
                                                              location: nil, reset: 0, select: { _ in }, choose: { _ in },
                                                              updateArea: { _ in }, closePreview: {}))
         let coordinator = model.makeCoordinator()
@@ -255,6 +255,31 @@ extension HomeLiveMapTests {
         } catch DestinationAPIError.response {}
     }
 
+    @MainActor func testSharedCommunityGroupsTeamsKeepsPinsAndRejectsExpiredSelection() throws {
+        let map = TrailMapCanvas(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let layer = MapCommunityLayer(avatars: LiveAvatarLayer(load: { _ in nil }))
+        func team(_ id: String, expired: Bool = false) -> NearbyTeam {
+            NearbyTeam(planId: id, title: id, leaderName: "队长", count: 2, maxPeople: 6,
+                       routeTitle: nil, lat: 31.8, lon: 117.2, sampledAt: Date().ISO8601Format(),
+                       expiresAt: Date().addingTimeInterval(expired ? -60 : 60).ISO8601Format(),
+                       pending: false, locationSource: nil)
+        }
+        var selected: [String] = []
+        let select: ([NearbyTeam]) -> Void = { selected = $0.map(\.id) }
+        layer.updateTeams([team("a"), team("b")], on: map, select: select)
+        let pins = map.annotations.compactMap { $0 as? NearbyTeamPin }
+        XCTAssertEqual(pins.count, 1)
+        let pin = try XCTUnwrap(pins.first)
+        XCTAssertTrue(layer.select(pin, on: map))
+        XCTAssertEqual(selected, ["a", "b"])
+        layer.updateTeams([team("a", expired: true), team("c")], on: map, select: select)
+        XCTAssertTrue(map.annotations.contains { $0 === pin })
+        XCTAssertTrue(layer.select(pin, on: map))
+        XCTAssertEqual(selected, ["c"])
+        layer.updateTeams([], on: map, select: nil)
+        XCTAssertFalse(map.annotations.contains { $0 is NearbyTeamPin })
+    }
+
     @MainActor func testSwitchingLiveLayersKeepsCameraAndRestoresSelection() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let layer = LiveAvatarLayer(load: { _ in nil })
@@ -266,7 +291,7 @@ extension HomeLiveMapTests {
         func model(_ tracks: Bool) -> HikingLiveMapSurface {
             HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: routes,
                                  places: [], now: now, selectedID: .constant("a1"),
-                                 showTracks: tracks, mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: .testLive)
+                                 showTracks: tracks, mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: .channel("fixture"))
         }
         let coordinator = model(false).makeCoordinator()
         coordinator.update(map, model: model(false))
@@ -290,12 +315,12 @@ extension HomeLiveMapTests {
         let detail = try await LiveRouteDetail.prepare(full, for: routes[0])
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let layer = LiveAvatarLayer(load: { _ in nil })
-        let home = HomeMapBrowse(groups: [], focus: "place", live: true, satellite: false, location: nil,
+        let home = HomeMapBrowse(groups: [], focus: "place", mode: .live, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         func model(_ id: String?, _ detail: LiveRouteDetail? = nil) -> HikingLiveMapSurface {
             HikingLiveMapSurface(layer: layer, people: [], destination: nil, routes: routes, places: [],
                                  now: Date(), selectedID: .constant(id), showTracks: true,
-                                 mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: home, detail: detail)
+                                 mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: home, detail: detail)
         }
         let coordinator = model(nil).makeCoordinator()
         func counts() -> [Int] { map.overlays.compactMap { ($0 as? MKPolyline)?.pointCount }.sorted() }
@@ -328,7 +353,7 @@ extension HomeLiveMapTests {
                             latitudinalMeters: 7500, longitudinalMeters: 7500), animated: false)
         let original = map.visibleMapRect
         let viewport = HomeMapViewport()
-        let browse = HomeMapBrowse(groups: [], focus: nil, live: false, satellite: false,
+        let browse = HomeMapBrowse(groups: [], focus: nil, mode: .explore, satellite: false,
                                    location: nil, reset: 0, select: { _ in }, choose: { _ in },
                                    updateArea: { _ in XCTFail("Search changed browse area") }, closePreview: {})
         let search = HomeSearchSession()
@@ -336,7 +361,7 @@ extension HomeLiveMapTests {
         search.routes.items = [try route("a")]
         search.places.loading = false
         search.routes.loading = false
-        let input = HomeMapBrowse(groups: search.groups, focus: nil, live: false, satellite: false,
+        let input = HomeMapBrowse(groups: search.groups, focus: nil, mode: .explore, satellite: false,
                                   location: nil, reset: 0, select: search.select, choose: { _ in },
                                   updateArea: { _ in XCTFail("Search changed browse area") }, closePreview: {},
                                   bottom: 460, search: search)
@@ -412,7 +437,7 @@ extension HomeLiveMapTests {
         search.places.loading = false
         search.submit()
         search.stop = .preview
-        var input = HomeMapBrowse(groups: search.groups, focus: nil, live: false, satellite: false,
+        var input = HomeMapBrowse(groups: search.groups, focus: nil, mode: .explore, satellite: false,
                                   location: nil, reset: 0, select: search.select, choose: { _ in },
                                   updateArea: { _ in XCTFail() }, closePreview: {}, bottom: 460, search: search)
         viewport.update(map, input: input, animated: false)
@@ -472,14 +497,14 @@ extension HomeLiveMapTests {
         var selection: String?
         func model() -> HikingLiveMapSurface {
             let preview = HomeBrowsePreview(groups: [group], selection: selection, layer: .mixed)
-            let home = HomeMapBrowse(groups: [group], focus: preview?.focusID, live: false, satellite: false,
+            let home = HomeMapBrowse(groups: [group], focus: preview?.focusID, mode: .explore, satellite: false,
                                      location: nil, reset: 0, select: { _ in }, choose: { _ in },
                                      updateArea: { _ in XCTFail() }, closePreview: { selection = preview?.parentID },
                                      bottom: 320, preview: preview, focusRoute: { selection = $0 })
             return HikingLiveMapSurface(layer: layer, people: [], destination: preview?.group.place,
                                         routes: preview?.group.routes ?? [], places: [], now: Date(),
                                         selectedID: .constant(preview?.route?.versionId),
-                                        showTracks: true, mode: .terrain, location: nil, recenter: 0,
+                                        showTracks: true, mode: .standard, location: nil, recenter: 0,
                                         reduceMotion: true, home: home)
         }
         let coordinator = model().makeCoordinator()
@@ -535,7 +560,7 @@ extension HomeLiveMapTests {
         session.query = "铁山坪"
         session.stop = .list
         func update(live: Bool = false, search: HomeSearchSession? = nil) {
-            let input = HomeMapBrowse(groups: [], focus: live ? "place-p" : nil, live: live,
+            let input = HomeMapBrowse(groups: [], focus: live ? "place-p" : nil, mode: live ? .live : .explore,
                                       satellite: false, location: nil, reset: 0, select: { _ in },
                                       choose: { _ in }, updateArea: { _ in XCTFail() },
                                       closePreview: {}, search: search)
@@ -582,7 +607,7 @@ extension HomeLiveMapTests {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let viewport = HomeMapViewport()
         func update(_ bins: [HomeDensity]) -> [HomeMarker] {
-            let input = HomeMapBrowse(groups: [], density: bins, focus: nil, live: false,
+            let input = HomeMapBrowse(groups: [], density: bins, focus: nil, mode: .explore,
                                       satellite: false, location: nil, reset: 0, select: { _ in },
                                       choose: { _ in }, updateArea: { _ in XCTFail() }, closePreview: {})
             viewport.update(map, input: input, animated: false)
@@ -596,12 +621,5 @@ extension HomeLiveMapTests {
         XCTAssertEqual(marker.cluster.density?.routes, 5)
         XCTAssertTrue(update([changed]).first === marker)
         XCTAssertTrue(update([]).isEmpty)
-    }
-}
-
-@MainActor extension HomeMapBrowse {
-    static var testLive: Self {
-        .init(groups: [], focus: "fixture", live: true, satellite: false, location: nil,
-              reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
     }
 }

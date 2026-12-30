@@ -52,6 +52,28 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertEqual(session.mapReferenceID, full.versionId)
     }
 
+    @MainActor func testTeamMapEntryPreparesPlanAndProtectsRunningTrack() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let plan = UUID().uuidString.lowercased()
+        let version = UUID().uuidString.lowercased()
+        let json = """
+        {"id":"a","versionId":"\(version)","versionNo":1,"title":"环线","difficulty":"easy",
+         "coverage":"complete","distanceM":800,"geometry":{"type":"MultiLineString","coordinates":[[[117,31],[117.01,31.01]]]}}
+        """
+        let route = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        try await session.prepareMapRecording(route: route, planID: plan) { _ in route }
+        XCTAssertEqual(session.chatPlanID, plan)
+        XCTAssertEqual(session.mapReferenceID, version)
+        XCTAssertEqual(session.phase, .ready)
+        session.start()
+        try await session.prepareMapRecording(route: nil, planID: UUID().uuidString) { _ in throw DestinationAPIError.response }
+        XCTAssertEqual(session.chatPlanID, plan)
+        XCTAssertEqual(session.mapReferenceID, version)
+        session.pause()
+    }
+
     @MainActor func testFinishedTeamRecordKeepsPlanLink() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

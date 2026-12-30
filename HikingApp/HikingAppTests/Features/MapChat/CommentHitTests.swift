@@ -25,7 +25,7 @@ nonisolated final class CommentHitTests: XCTestCase {
         let person = LivePerson(id: "p", author: .init(id: "p", name: "徒步者"), area: "附近",
                                 coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
                                 sampledAt: .now, expiresAt: Date().addingTimeInterval(90))
-        let browse = HomeMapBrowse(groups: [], focus: "fixture", live: true, satellite: false, location: nil,
+        let browse = HomeMapBrowse(groups: [], focus: "fixture", mode: .live, satellite: false, location: nil,
                                    reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         let destination = HikingLiveMapCanvas(
             layer: layer, people: [person], destination: nil, routes: [], places: [], now: .now,

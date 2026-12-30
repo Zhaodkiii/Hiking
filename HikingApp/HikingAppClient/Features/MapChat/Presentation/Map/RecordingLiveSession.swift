@@ -12,8 +12,16 @@ final class RecordingLiveSession {
     private(set) var nearbySelection: [NearbyTeam] = []
     func openNearbyTeams(_ teams: [NearbyTeam]) {
         guard !presenting, !teams.isEmpty else { return }
+        guard checkTeamSwitch() else { return }
         nearbySelection = teams
         present(.team(.nearby))
+    }
+    func checkTeamSwitch() -> Bool {
+        if hasUnsentPhoto {
+            notice = L10n.ui("请先处理当前照片，再从队伍列表进入。")
+            return false
+        }
+        return true
     }
     var showNearby = true
     var discoverTeams: Bool { showNearby && !explicitlyOff }
@@ -127,10 +135,38 @@ final class RecordingLiveSession {
         return !joined || (activeTeam && roomID == automaticTeamRoom && room != nil)
     }
 
+    enum EntryChannel {
+        case place(ChatDiscovery)
+        case team(String)
+    }
+
+    // Transfer the explicit channel only after GPS recording starts. Never transfer a lease.
+    struct MapEntry {
+        let account: Int64
+        let channel: EntryChannel
+        let comments: Bool
+    }
+    var mapEntry: MapEntry?
+
     func autoEnter(recording: HikingRecordingSession, runtime: ChatRuntime) async {
         let api = runtime.destinationAPI
         guard let account = api.accountID else { return }
         team.bind(runtime)
+        if let entry = mapEntry {
+            mapEntry = nil
+            if entry.account == account, recording.phase == .recording, canAutoEnter, !joined {
+                do {
+                    switch entry.channel {
+                    case .place(let place): try await enter(place, runtime: runtime)
+                    case .team(let id): try await enterTeam(id, runtime: runtime)
+                    }
+                    commentsEnabled = entry.comments
+                } catch {
+                    if !Task.isCancelled { notice = error.localizedDescription }
+                }
+                return
+            }
+        }
         var nextTeamCheck = Date.distantPast
         var nextDiscovery = Date.distantPast
         func ready() -> Bool {
@@ -251,6 +287,7 @@ final class RecordingLiveSession {
     }
 
     func closeMapInteraction() {
+        mapEntry = nil
         discardPhoto()
         team.stopSharing()
         team.setVisible(false)

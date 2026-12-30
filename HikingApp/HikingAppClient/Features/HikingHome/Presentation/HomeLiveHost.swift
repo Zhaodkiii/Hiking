@@ -16,6 +16,7 @@ struct HomeLiveHost: ViewModifier {
     let exit: () -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
+    @Environment(\.recordingMapPresented) private var covered
 
     func body(content: Content) -> some View {
         content
@@ -42,11 +43,8 @@ struct HomeLiveHost: ViewModifier {
                 Button(L10n.ui("取消"), role: .cancel) {}
             }
             .chatNotice($live.notice)
-            .onChange(of: live.sharing.warning) { _, value in
-                if let value { live.notice = value; live.sharing.warning = nil }
-            }
-            .onChange(of: phase) { if phase == .background { live.suspend() } }
-            .onChange(of: live.room?.revision) { live.sharing.stop() }
+            .modifier(MapPresenceHost(live: live, enabled: showPeople && place != nil,
+                                      receive: { people, now in routesVisibility.receive(people, now: now) }))
             .onChange(of: runtime.destinationAPI.accountID) { live.leave() }
             .onDisappear {
                 // A child push cancels the monitor task, but does not end this room.
@@ -57,8 +55,8 @@ struct HomeLiveHost: ViewModifier {
                     live.leave()
                 }
             }
-            .task(id: "\(place?.id ?? "")-\(runtime.destinationAPI.accountID ?? 0)-\(reconnect)-\(phase == .background)") {
-                guard phase != .background, let place, runtime.destinationAPI.accountID != nil,
+            .task(id: "\(place?.id ?? "")-\(runtime.destinationAPI.accountID ?? 0)-\(reconnect)-\(covered)-\(phase == .background)") {
+                guard !covered, phase != .background, let place, runtime.destinationAPI.accountID != nil,
                       live.room == nil else { return }
                 connection = nil
                 do {
@@ -82,16 +80,57 @@ struct HomeLiveHost: ViewModifier {
                     if !Task.isCancelled { connection = L10n.ui("现场连接失败 · 重试") }
                 }
             }
-            .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? 0)-\(showPeople)-\(phase == .background)") {
-                guard phase != .background, showPeople, let place,
-                      live.room?.destinationId?.caseInsensitiveCompare(place.id) == .orderedSame else { return }
-                guard live.canShareInPlace else {
-                    routesVisibility.receive([], now: live.locationTime)
-                    return
+    }
+}
+
+/// Team browsing never registers a recording, requests GPS, or opens a sharing lease.
+private struct HomeTeamRoom: Identifiable, Hashable {
+    let id: String
+}
+
+struct HomeMapTeams: ViewModifier {
+    @Bindable var live: RecordingLiveSession
+    let activity: HikingMapActivity
+    @Environment(ChatRuntime.self) private var runtime
+    @State private var pending: HomeTeamRoom?
+    @State private var room: HomeTeamRoom?
+
+    private var panel: Binding<TeamPanel?> {
+        Binding(get: {
+            if case .team(let panel) = live.sheet { return panel }
+            return nil
+        }, set: { if $0 == nil { live.dismissTeamSheet() } })
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(NearbyTeamHost(live: live, activity: activity))
+            .sheet(item: panel, onDismiss: {
+                live.resetSheetPresentation()
+                if pending != nil { live.leave() }
+                room = pending
+                pending = nil
+            }) { panel in
+                TeamPanelView(panel: panel, team: live.team, enter: { id in
+                    let info = try await live.team.fetch(planID: id)
+                    try Task.checkCancellation()
+                    live.team.enter(info)
+                }, focus: live.focus, follow: { _ in }, recordingMode: false, live: live,
+                openMap: { pending = HomeTeamRoom(id: $0) })
+                .task {
+                    live.team.bind(runtime, recording: false)
+                    await live.team.run()
                 }
-                await live.monitor { people, now in
-                    routesVisibility.receive(people, now: now)
-                }
+            }
+            .navigationDestination(item: $room) { target in
+                HikingChatConversation(roomID: target.id, startOnTeamMap: true)
+                    .toolbar(.visible, for: .navigationBar)
+            }
+            .onChange(of: runtime.destinationAPI.accountID) {
+                room = nil
+                pending = nil
+                live.resetSheetPresentation()
+                live.team.close()
             }
     }
 }

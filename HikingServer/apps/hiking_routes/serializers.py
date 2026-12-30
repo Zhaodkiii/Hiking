@@ -131,6 +131,8 @@ class RouteListInput(ListInput):
 
 
 class AdminListInput(ListInput):
+    simulated = serializers.BooleanField(default=None, allow_null=True)
+    simulation_only = serializers.BooleanField(required=False)
     status = serializers.ChoiceField(["draft", "published", "hidden", "merged"], required=False)
     has_boundary = serializers.BooleanField(default=None, allow_null=True)
 
@@ -158,3 +160,16 @@ class PlaceActivityInput(ListInput):
 class BoundarySearchInput(serializers.Serializer):
     q = serializers.CharField(min_length=2, max_length=120)
     online = serializers.BooleanField(default=False)
+
+
+class SimulationInput(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    visitors = serializers.IntegerField(min_value=0, max_value=50, default=10)
+    hikers = serializers.IntegerField(min_value=0, max_value=50, default=12)
+    teams = serializers.IntegerField(min_value=0, max_value=8, default=3)
+    anonymous = serializers.IntegerField(min_value=0, max_value=80, default=20)
+
+    def validate(self, data):
+        if data["enabled"] and not any(data[key] for key in ("visitors", "hikers", "teams", "anonymous")):
+            raise serializers.ValidationError("请至少开启一种模拟场景")
+        return data

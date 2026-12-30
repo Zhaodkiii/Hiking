@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 RUN = ROOT / 'run'
 LOG = ROOT / 'logs'
-NAMES = ('backend', 'frontend', 'celery_worker', 'celery_beat', 'im_worker')
+NAMES = ('backend', 'frontend', 'celery_worker', 'celery_beat', 'im_worker', 'field_simulator')
 CHILDREN = {}
 
 
@@ -66,6 +66,8 @@ def check_port(port):
 
 def command(name):
     python = os.environ.get('VENV_PYTHON', str(ROOT / '.venv/bin/python'))
+    if name == 'field_simulator':
+        return [python, str(ROOT / 'manage.py'), 'field_simulator', '--port', os.getenv('BACKEND_PORT', '18286')]
     if name == 'backend':
         return [python, str(ROOT / 'manage.py'), 'runserver', f"{os.environ.get('BACKEND_HOST', '127.0.0.1')}:{os.environ.get('BACKEND_PORT', '18286')}", '--noreload']
     if name == 'im_worker':
@@ -106,6 +108,8 @@ def stop(name):
 
 
 def start(name):
+    if name == 'field_simulator' and not getattr(settings(), 'FIELD_SIMULATOR', False):
+        return
     if name in ('celery_worker', 'celery_beat') and owned(pid_for('im_worker')):
         raise RuntimeError('Stop im_worker before starting the full Celery stack')
     if name == 'im_worker' and any(owned(pid_for(n)) for n in ('celery_worker', 'celery_beat')):
@@ -167,6 +171,10 @@ def ensure_local_async(args):
                 client.ping()
             start('celery_worker')
             start('celery_beat')
+            if config.FIELD_SIMULATOR:
+                port = next((a.split(':')[-1] for a in args if a.split(':')[-1].isdigit()), '8000')
+                os.environ['BACKEND_PORT'] = port
+                start('field_simulator')
     except (OSError, RuntimeError, redis.RedisError) as exc:
         print(f'后台任务启动失败，照片处理和线路发布可能延迟，请检查 Redis 和 Celery 日志。{exc}', file=sys.stderr)
 

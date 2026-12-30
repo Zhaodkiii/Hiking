@@ -85,8 +85,6 @@ struct RecordingMapComments: View {
     let live: RecordingLiveSession
     @ObservedObject var recording: HikingRecordingSession
     let availableHeight: CGFloat
-    @Environment(ChatRuntime.self) private var runtime
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let room = live.room, live.commentsEnabled, !live.showingPeople {
@@ -94,31 +92,6 @@ struct RecordingMapComments: View {
             let minimumHeight: CGFloat = live.inputOpen ? 64 : 140
             let suspended = recording.recordingRouteOffCourse(at: .now) || availableHeight < minimumHeight
             VStack(alignment: .leading, spacing: 0) {
-//                if !suspended && !live.inputOpen && runtime.transcript.contains(where: {
-//                    $0.roomId == room.id && $0.kind != "withdrawn" && $0.kind != "revoked"
-//                }) {
-//                    Button {
-//                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-//                            live.expandedComments.toggle()
-//                        }
-//                    } label: {
-//                        HStack(spacing: 6) {
-//                            Text("弹幕").font(.footnote.weight(.semibold))
-//                            Image(systemName: "chevron.down").font(.caption2.bold())
-//                                .rotationEffect(.degrees(expanded ? 180 : 0))
-//                        }
-//                        .padding(.horizontal, 12)
-//                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-//                        .frame(minHeight: 30)
-//                        .background(.thinMaterial, in: Capsule())
-//                        .glassEffect(.regular.interactive(), in: .capsule)
-//                        .frame(height: 44)
-//                        .contentShape(Rectangle())
-//                    }
-//                    .buttonStyle(.plain)
-//                    .accessibilityLabel(expanded ? "收起弹幕" : "展开弹幕")
-//                    .accessibilityIdentifier(expanded ? "recording.collapseComments" : "recording.expandComments")
-//                }
                 if expanded {
                     LiveMapComments(enabled: true, open: live.openMapChat,
                                     inset: 0, session: live.session, suspended: suspended, recording: recording,
@@ -141,25 +114,10 @@ struct RecordingLiveInput: View {
 
     var body: some View {
         if let room = live.room {
-            let controls = LiveMapChatControls(showDanmaku: $live.commentsEnabled, composing: $live.composing,
-                                               roomID: room.id, open: live.openMapChat, recording: true,
-                                               openingChat: live.openingChat)
-            VStack(alignment: .leading, spacing: 8) {
-                if live.inputOpen && room.chatAllowsSend {
-                    ChatComposer(room: room, sharing: live.sharing, reply: Binding(
-                        get: { live.session.draftReply?.roomId == room.id ? live.session.draftReply : nil },
-                        set: { live.session.draftReply = $0 }
-                    ), mention: $live.mention,
-                                 mapControls: controls) { live.composing = false; live.inputOpen = false }
-                } else if !room.chatAllowsSend {
-                    HStack {
-                        Text(room.chatRestriction)
-                            .font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
-                            .padding(.horizontal, 10).background(.regularMaterial, in: Capsule())
-                        controls
-                    }.padding(.horizontal, 14)
-                }
-            }
+            MapMessageBar(room: room, session: live.session, mention: $live.mention,
+                          composing: $live.composing, showDanmaku: $live.commentsEnabled,
+                          open: live.openMapChat, activity: .recording, inputOpen: live.inputOpen,
+                          openingChat: live.openingChat, sent: { live.inputOpen = false })
             .id(room.id)
             // Focus can leave before UIKit has finished hiding the keyboard.
             // Keep the editor mounted until both signals have settled.
@@ -259,16 +217,13 @@ private struct RecordingLiveHost: ViewModifier {
                 }
                 live.sharing.runIfNeeded(room: room, runtime: runtime)
             }
-            .onChange(of: live.sharing.warning) { _, warning in
-                if let warning, !live.showingChat { live.notice = warning; live.sharing.warning = nil }
-            }
+            .modifier(MapPresenceHost(live: live))
             .onChange(of: runtime.lastError) { _, message in
                 if let message, live.room != nil, !live.showingChat {
                     live.notice = message
                     runtime.lastError = nil
                 }
             }
-            .onChange(of: live.room?.revision) { live.sharing.stop() }
             .onChange(of: live.privateRoom?.id) { old, new in
                 if old != nil, new == nil, let roomID = live.roomID {
                     directTarget = nil
@@ -297,12 +252,8 @@ private struct RecordingLiveHost: ViewModifier {
             .onChange(of: recording.mapAuthorization) { _, value in
                 if value == .restricted || value == .denied { live.sharing.stop(); live.team.stopSharing() }
             }
-            .onChange(of: scene) { _, value in if value == .background { live.suspend() } }
             .onDisappear {
                 if !live.mapCovered && live.privateRoom == nil { live.suspend() }
-            }
-            .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? -1)-\(scene == .background)") {
-                if scene != .background, live.joined, !live.activeTeam { await live.monitor() }
             }
     }
 }

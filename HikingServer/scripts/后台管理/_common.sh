@@ -50,6 +50,7 @@ require_prereqs() {
 
 start_all() {
   HIKING_AUTO_ASYNC=0 runtime start backend
+  runtime start field_simulator
   if [[ "$START_ASYNC" == 1 ]]; then
     runtime stop im_worker
     runtime start celery_worker
@@ -59,6 +60,7 @@ start_all() {
 }
 
 stop_all() {
+  runtime stop field_simulator
   runtime stop im_worker
   runtime stop frontend
   runtime stop celery_beat

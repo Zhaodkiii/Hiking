@@ -8,6 +8,7 @@ from .community import CommunityAdmin
 from .catalog_operations import CatalogOperations
 
 urlpatterns = [
+    path("destinations/<uuid:destination_id>/simulation/", v.AdminSimulation.as_view()),
     path("hiking/cache-events/", CatalogOperations.as_view()),
     path("destinations/boundary-search/", v.AdminBoundarySearch.as_view()),
     path("community/<str:section>/", CommunityAdmin.as_view()),

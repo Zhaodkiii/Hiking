@@ -21,9 +21,12 @@ struct HikingLiveMapCanvas: View {
     var hasRoom = false
     var home: HomeMapBrowse
     var comments: AnyView?
+    var discovery: RecordingLiveSession?
+    var focusTarget: HikingMapSearchTarget?
+    var teamChannel = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var mode = HikingLiveMapMode.terrain
+    @State private var mode = TrailMapStyle.standard
     private var showTracks: Bool { !home.live || showRoutes }
     @State private var showLayers = false
     @State private var locating = false
@@ -52,14 +55,18 @@ struct HikingLiveMapCanvas: View {
                              places: places, now: now,
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
-                             detail: detail, boundaryAPI: runtime.destinationAPI)
+                             detail: detail, boundaryAPI: runtime.destinationAPI,
+                             nearbyTeams: discovery?.discoverTeams == true ? discovery?.team.nearby ?? [] : [],
+                             onNearby: discovery?.openNearbyTeams,
+                             onDiscoveryCenter: { [weak discovery] in discovery?.discoveryCenter = $0 },
+                             focusTarget: focusTarget)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                if home.live { controls.padding(.top, 52) }
+                if home.mode.showsLiveControls { controls.padding(.top, teamChannel ? 0 : 52) }
             }
             .task(id: DetailRequest(versionID: route?.versionId, retry: retry)) {
                 failedVersion = nil
-                guard let route, detail == nil else { return }
+                guard !teamChannel, let route, detail == nil else { return }
                 do {
                     // Let a swipe across several cards settle before requesting a file.
                     try await Task.sleep(for: .milliseconds(120))
@@ -75,13 +82,15 @@ struct HikingLiveMapCanvas: View {
             }
             .onChange(of: home.live) {
                 location = nil
-                mode = home.satellite ? .satellite : .terrain
+                mode = home.satellite ? .satellite : .standard
             }
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }
             .overlay(alignment: .bottom) {
-                HikingLivePeoplePanel(layer: layer, profile: { onProfile($0.author) },
-                                      onDirect: { openChat?($0, $1) })
+                if !teamChannel {
+                    HikingLivePeoplePanel(layer: layer, profile: { onProfile($0.author) },
+                                          onDirect: { openChat?($0, $1) })
+                }
             }
             .task(id: locating) {
                 guard locating else { return }
@@ -159,11 +168,11 @@ struct HikingLiveMapCanvas: View {
             ScrollView {
                 VStack(spacing: 18) {
                     HStack(spacing: 12) {
-                        ForEach(HikingLiveMapMode.allCases, id: \.self) { item in
+                        ForEach(TrailMapStyle.liveChoices, id: \.self) { item in
                             Button { mode = item } label: {
                                 VStack(spacing: 6) {
                                     HikingMapLayerTile(center: destination?.center, mapType: item.type,
-                                                       label: L10n.ui(item.rawValue), symbol: item.icon)
+                                                       label: L10n.ui(item.liveTitle), symbol: item == .hybrid ? "view.3d" : item.symbol)
                                         .overlay {
                                             if mode == item {
                                                 RoundedRectangle(cornerRadius: 10).stroke(Color.outingGreen, lineWidth: 2.5)
@@ -174,9 +183,9 @@ struct HikingLiveMapCanvas: View {
                                 }.frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(L10n.ui(item.rawValue))
+                            .accessibilityLabel(L10n.ui(item.liveTitle))
                             .accessibilityAddTraits(mode == item ? .isSelected : [])
-                            .accessibilityIdentifier("live.layer.\(item.rawValue)")
+                            .accessibilityIdentifier("live.layer.\(item.liveTitle)")
                         }
                     }
                     if hasRoom {
@@ -186,6 +195,7 @@ struct HikingLiveMapCanvas: View {
                             Toggle(L10n.ui("显示弹幕"), systemImage: "text.bubble", isOn: $showDanmaku)
                         }.padding().background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 18))
                     }
+                    if let discovery { TeamDiscoveryToggle(live: discovery) }
                     Button(L10n.ui("完成")) { showLayers = false }.buttonStyle(OutingButton())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             }
@@ -215,25 +225,5 @@ struct HikingLiveMapCanvas: View {
             }.buttonStyle(OutingButton())
             Button(L10n.ui("继续浏览")) { locationError = false }.buttonStyle(OutingButton(secondary: true))
         }.padding().presentationDetents([.height(254), .large]).presentationDragIndicator(.visible)
-    }
-}
-
-enum HikingLiveMapMode: String, CaseIterable {
-    case terrain = "地形", satellite = "卫星", tilted = "3D"
-
-    var type: MKMapType {
-        switch self {
-        case .terrain: .standard
-        case .satellite: .satellite
-        case .tilted: .hybrid
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .terrain: "map"
-        case .satellite: "globe.asia.australia"
-        case .tilted: "view.3d"
-        }
     }
 }

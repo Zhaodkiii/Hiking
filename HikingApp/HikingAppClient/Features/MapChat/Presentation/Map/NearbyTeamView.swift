@@ -3,19 +3,23 @@ import CoreLocation
 
 struct NearbyTeamHost: ViewModifier {
     @Bindable var live: RecordingLiveSession
+    var activity: HikingMapActivity = .recording
     @EnvironmentObject private var recording: HikingRecordingSession
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var scene
+    @Environment(\.recordingMapPresented) private var covered
 
     func body(content: Content) -> some View {
-        let enabled = live.discoverTeams && recording.phase == .recording && scene == .active &&
+        let recordingMode = activity == .recording
+        let enabled = live.discoverTeams && (recordingMode ? recording.phase == .recording : !covered) &&
+            scene == .active && !runtime.offline &&
             runtime.destinationAPI.accountID != nil
         content
             .task(id: enabled ? runtime.destinationAPI.accountID : nil) {
                 guard enabled else { live.team.clearNearby(); return }
-                live.team.bind(runtime)
+                live.team.bind(runtime, recording: recordingMode)
                 while !Task.isCancelled {
-                    await live.team.updateNearby(recording.location, mapCenter: live.discoveryCenter)
+                    await live.team.updateNearby(recordingMode ? recording.location : nil, mapCenter: live.discoveryCenter)
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
@@ -23,6 +27,7 @@ struct NearbyTeamHost: ViewModifier {
 }
 
 struct NearbyTeamCard: View {
+    let enterTeam: (String) async throws -> Void
     let completed: () -> Void
     let team: NearbyTeam
     @Bindable var live: RecordingLiveSession
@@ -69,7 +74,7 @@ struct NearbyTeamCard: View {
                     Text(L10n.ui("请先处理当前照片，再从队伍列表进入。"))
                 } else {
                     Button(L10n.ui("进入队伍")) {
-                        if live.joined || live.team.sharing { confirmSwitch = true }
+                        if live.team.recording && (live.joined || live.team.sharing) { confirmSwitch = true }
                         else { enter() }
                     }.buttonStyle(.borderedProminent).tint(Color.outingGreen)
                         .confirmationDialog(L10n.ui("切换后会退出当前聊天并停止原位置共享，徒步记录继续。"),
@@ -117,7 +122,7 @@ struct NearbyTeamCard: View {
         Task {
             defer { busy = false }
             do {
-                try await live.enterTeam(team.id, runtime: runtime)
+                try await enterTeam(team.id)
                 completed()
             } catch is CancellationError {}
             catch { errorText = error.localizedDescription }

@@ -1,5 +1,44 @@
 import SwiftUI
 
+/// All three map entry points bind drafts to the room that owns the visible composer.
+struct MapMessageBar: View {
+    let room: ChatRoom
+    let session: ConversationSession
+    @Binding var mention: String?
+    @Binding var composing: Bool
+    @Binding var showDanmaku: Bool
+    let open: () -> Void
+    var activity: HikingMapActivity = .live
+    var inputOpen = true
+    var openingChat = false
+    var sent: () -> Void = {}
+    @Environment(ChatRuntime.self) private var runtime
+
+    private var reply: Binding<ChatMessage?> {
+        Binding(get: { session.draftReply?.roomId == room.id ? session.draftReply : nil },
+                set: { if $0 == nil || $0?.roomId == room.id { session.draftReply = $0 } })
+    }
+
+    var body: some View {
+        let controls = LiveMapChatControls(showDanmaku: $showDanmaku, composing: $composing,
+            roomID: room.id, open: open, recording: activity == .recording, openingChat: openingChat)
+        let offline = activity == .live && room.team == nil && runtime.offline
+        if !room.chatAllowsSend || offline {
+            HStack {
+                Text(offline ? L10n.ui("连接后可发送消息") : room.chatRestriction)
+                    .frame(maxWidth: .infinity, minHeight: 44).glassEffect()
+                controls
+            }.padding(.horizontal)
+        } else if inputOpen {
+            ChatComposer(room: room, sharing: session.sharing, reply: reply, mention: $mention,
+                         mapControls: controls) {
+                composing = false
+                sent()
+            }
+        }
+    }
+}
+
 /// Compact map-only controls. Keep the composer, delivery queue and read cursor
 /// shared with the full conversation instead of opening a second chat client.
 struct LiveMapChatControls: View {
@@ -186,7 +225,8 @@ struct LiveMapComments: View {
     @State private var dirty = false
     @State private var scroll = ScrollPosition(edge: .bottom)
 
-    private var running: Bool { enabled && active && !suspended && phase == .active && !session.viewingImage }
+    @Environment(\.recordingMapPresented) private var covered
+    private var running: Bool { !covered && enabled && active && !suspended && phase == .active && !session.viewingImage }
     private var height: CGFloat {
         let maximum: CGFloat = vertical == .compact ? 72 : typeSize.isAccessibilitySize ? 104 : 184
         return min(maximum, contentHeight, heightLimit)

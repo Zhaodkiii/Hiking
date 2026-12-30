@@ -17,6 +17,7 @@ struct TeamPanelView: View {
     var prefilledCode: String? = nil
     var recordingMode = true
     var live: RecordingLiveSession? = nil
+    var openMap: ((String) -> Void)? = nil
     @Environment(ChatRuntime.self) private var runtime
     @State private var entering = false
     @State private var enterError: String?
@@ -41,7 +42,10 @@ struct TeamPanelView: View {
     }
 
     private func entered() {
-        if live != nil {
+        if let openMap, let info = team.team {
+            openMap(info.roomId)
+            dismiss()
+        } else if live != nil {
             rootOverride = .details
             path.removeAll()
         } else { path = [.details] }
@@ -76,7 +80,7 @@ struct TeamPanelView: View {
                 ScrollView {
                     VStack(spacing: 24) {
                         ForEach(live.nearbySelection) { item in
-                            NearbyTeamCard(completed: entered, team: item, live: live)
+                            NearbyTeamCard(enterTeam: enter, completed: entered, team: item, live: live)
                         }
                     }.padding()
                 }.navigationTitle(L10n.ui("附近队伍"))
@@ -105,7 +109,7 @@ struct TeamPanelView: View {
                         guard current == .route else { return }
                         if live != nil && !path.isEmpty { path.removeLast() } else { dismiss() }
                     }.onAppear { live?.routeNotice = false }
-                case .details where live != nil:
+                case .details where live != nil && recordingMode:
                     if let live { RecordingTeamHome(live: live, value: value) { path.append($0) } }
                 case .details, .manage, .sharing:
                     TeamDetailsView(session: team, value: value, recordingMode: recordingMode,

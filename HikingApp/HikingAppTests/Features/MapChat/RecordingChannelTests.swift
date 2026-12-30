@@ -198,7 +198,13 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         }, store: store)
         record.start()
         let place = ChatDiscovery(roomId: room.id, destinationId: "park", title: room.title, region: "", state: "open", match: "inside")
-        try await live.enter(place, runtime: runtime)
+        live.mapEntry = .init(account: 1, channel: .place(place), comments: false)
+        await live.autoEnter(recording: record, runtime: runtime)
+        XCTAssertNil(live.mapEntry)
+        XCTAssertEqual(live.roomID, place.id)
+        XCTAssertFalse(live.commentsEnabled)
+        XCTAssertNil(live.sharing.request)
+        live.commentsEnabled = true
         XCTAssertTrue(live.inPlace)
 
         let link = ChatLink(mediaId: photo.id, variant: "display", available: true, resourceRev: 1, readValidUntil: until)
@@ -475,7 +481,12 @@ nonisolated final class RecordingChannelTests: XCTestCase {
 
     // Opt-in smoke test: only local, disposable Django fixtures in the simulator sandbox.
     @MainActor func testLocalRecordingTeamFlow() async throws {
-        struct Fixture: Decodable { let account, nearby_account: Int64; let nearby_plan, plan, room, destination, place, route: String }
+        struct Fixture: Decodable {
+            struct Geometry: Decodable { let kind, digest, geojson: String }
+            let account, nearby_account: Int64
+            let nearby_plan, plan, room, destination, place, route: String
+            let geometry: [Geometry]
+        }
         let folder = URL.documentsDirectory.appendingPathComponent("HK27")
         let source = folder.appendingPathComponent("info")
         guard FileManager.default.fileExists(atPath: source.path) else { throw XCTSkip("需要隔离的 HK27 本地服务和测试账号") }
@@ -485,7 +496,23 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         let access = try String(contentsOf: folder.appendingPathComponent("token"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         await tokens.setTokens(.init(accessToken: access, refreshToken: "", expiresAt: Date().addingTimeInterval(1800), tokenType: "Bearer"))
         let api = DestinationAPI(baseURL: url, accountID: fixture.account, tokens: tokens)
+        // Keep production geometry decoding and integrity checks, without external storage.
+        let cache = HikingCache.shared
+        for object in fixture.geometry {
+            let data = Data(object.geojson.utf8)
+            let key = HikingCacheKey(.resource, scope: "public", parts: [
+                HikingRouteAccess.namespace(url), "geometry", object.kind, object.digest, String(data.count)
+            ])
+            await cache.store(data, for: key, generation: await cache.generation(for: key))
+        }
         let chat = ChatRuntime(api: api, store: try ChatStore(directory: nil))
+        let browse = TrailTeamSession()
+        browse.bind(chat, recording: false)
+        await browse.updateNearby(nil, mapCenter: .init(latitude: 27.45, longitude: 114.14))
+        XCTAssertTrue(browse.nearby.contains { $0.id == fixture.nearby_plan })
+        XCTAssertNil(browse.team)
+        XCTAssertFalse(browse.sharing)
+        browse.close()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let manager = FixSource()

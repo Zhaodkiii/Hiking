@@ -53,7 +53,7 @@ nonisolated final class HomeMapLaunchTests: XCTestCase {
     @MainActor func testAutomaticCameraDoesNotFilterOrOverrideUserPan() {
         let viewport = HomeMapViewport()
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        var input = HomeMapBrowse(groups: [], focus: nil, live: false, satellite: false, location: nil,
+        var input = HomeMapBrowse(groups: [], focus: nil, mode: .explore, satellite: false, location: nil,
                                   reset: 0, select: { _ in }, choose: { _ in },
                                   updateArea: { _ in XCTFail() }, closePreview: {})
         let center = CLLocationCoordinate2D(latitude: 32, longitude: 118)

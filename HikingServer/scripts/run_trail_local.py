@@ -77,6 +77,7 @@ def post(user, path, data, method="post"):
 
 
 def seed(directory, port, as_leader, recruiting=False):
+    from django.conf import settings
     from django.contrib.auth import get_user_model
     from rest_framework_simplejwt.tokens import AccessToken
 
@@ -261,6 +262,13 @@ def seed(directory, port, as_leader, recruiting=False):
     (directory / "token").write_text(str(AccessToken.for_user(a)))
     (directory / "peer-token").write_text(str(AccessToken.for_user(b)))
     (directory / "nearby-token").write_text(str(AccessToken.for_user(guide)))
+    # This isolated server cannot sign OSS requests. Supply exactly the GeoJSON
+    # bytes referenced by the fixture's catalog to the simulator's local cache.
+    info["geometry"] = [
+        {"kind": "boundary" if "/boundary/" in key else "track",
+         "digest": Path(key).stem, "geojson": raw.decode("utf-8")}
+        for key, raw in settings.HIKING_TEST_GEO_STORE.items()
+    ]
     (directory / "info").write_text(json.dumps(info, indent=2))
     return groups, leases
 

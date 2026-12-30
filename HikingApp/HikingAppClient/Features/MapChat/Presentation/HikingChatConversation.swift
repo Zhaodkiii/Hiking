@@ -102,6 +102,7 @@ struct ConversationPage: View {
     @State private var directTarget: OutingPerson?
     @State private var sourceRoom: ChatRoom?
     @State private var details: ChatRoom?
+    @Environment(\.recordingMapPresented) private var recordingPresented
     @State private var liveMapRoom: ChatRoom?
     @State private var requestedMap = false
     @Environment(\.appFeedback) private var feedback
@@ -166,8 +167,11 @@ struct ConversationPage: View {
                               selectRoute: selectRoute)
         }
         .task(id: attempt) { await load() }
-        .task(id: phase) {
-            guard phase == .active else { return }
+        .onChange(of: recordingPresented) { _, presented in
+            if visible && !presented && runtime.activeRoom?.id != roomID { attempt = UUID() }
+        }
+        .task(id: phase == .active && !recordingPresented) {
+            guard phase == .active, !recordingPresented else { return }
             while !Task.isCancelled {
                 guard !loading, let room = runtime.activeRoom, room.id == roomID else {
                     try? await Task.sleep(for: .seconds(1))
@@ -233,10 +237,10 @@ struct ConversationPage: View {
     private func conversation(_ room: ChatRoom) -> some View {
         VStack(spacing: 0) {
             if map && room.team != nil && room.state == "open" {
-                HikingTeamChatMap(room: room, sharing: sharing, onMention: { mention = $0 }, onProfile: { member = $0 },
-                                  more: AnyView(moreActions(room)),
+                TeamMapChannel(room: room, sharing: sharing, onMention: { mention = $0 }, onProfile: { member = $0 },
+                              more: AnyView(moreActions(room)), showDanmaku: $showDanmaku,
                               comments: AnyView(LiveMapComments(enabled: showDanmaku,
-                                                               open: switchPage, inset: room.team == nil ? 0 : 16,
+                                                               open: switchPage, inset: 0,
                                                                session: session,
                                                                inspect: { member = $0 })),
                               chatBar: AnyView(mapBar(room)), composing: composing,
@@ -269,7 +273,7 @@ struct ConversationPage: View {
                     OutingChatHeader(model: pair, focus: invitationID)
                 }
                 ChatTimelineView(room: room, firstUnread: firstUnread.flatMap { runtime.unreadMarker(in: room.id, entry: $0) }, focus: invitationID, session: session, visible: visible, jump: jump,
-                                 canMarkRead: visible && details == nil && liveMapRoom == nil && !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
+                                 canMarkRead: visible && !recordingPresented && details == nil && liveMapRoom == nil && !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
                                      member == nil && report == nil && history == nil,
                                  inspect: { member = $0 }, reply: { reply.wrappedValue = $0 }, report: { report = $0 },
                                  context: { history = .init(anchor: $0) }) {
@@ -413,22 +417,9 @@ struct ConversationPage: View {
         } else { showingOtherPage = true }
     }
 
-    @ViewBuilder private func mapBar(_ room: ChatRoom) -> some View {
-        let controls = LiveMapChatControls(showDanmaku: $showDanmaku, composing: $composing,
-                                           roomID: roomID, open: switchPage)
-        if room.chatAllowsSend {
-            ChatComposer(room: room, sharing: sharing, reply: reply, mention: $mention, mapControls: controls) {
-                composing = false
-            }
-        } else {
-            HStack {
-                Text(room.chatRestriction)
-                    .font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, 10).background(.regularMaterial, in: Capsule())
-                controls
-            }
-            .padding(.horizontal, 14).padding(.bottom, 4)
-        }
+    private func mapBar(_ room: ChatRoom) -> some View {
+        MapMessageBar(room: room, session: session, mention: $mention, composing: $composing,
+                      showDanmaku: $showDanmaku, open: switchPage)
     }
 
     private func follow(_ value: Bool) {

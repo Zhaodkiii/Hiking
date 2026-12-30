@@ -1,4 +1,7 @@
 from datetime import timedelta
+from uuid import uuid4, UUID
+from django.conf import settings
+from django.db import transaction
 from itertools import islice
 import re
 
@@ -19,7 +22,7 @@ from . import services as s
 from hiking_records.views import PrivateJSONView
 from .nearby import nearby_routes
 from .place_index import ROLES, current_links, roles
-from .models import Destination
+from .models import Destination, FieldSimulation
 
 
 def validated(serializer_class, data):
@@ -158,6 +161,30 @@ class DestinationDetail(PublicJSONView):
 
 
 REGION_NAMES = {
+    "CN-CQ-CQ": "重庆市",
+    "CN-FJ-QZ": "福建省 · 泉州市",
+    "CN-GD-DG": "广东省 · 东莞市",
+    "CN-GD-FS": "广东省 · 佛山市",
+    "CN-GD-GZ": "广东省 · 广州市",
+    "CN-GD-SZ": "广东省 · 深圳市",
+    "CN-HA-ZZ": "河南省 · 郑州市",
+    "CN-HB-WH": "湖北省 · 武汉市",
+    "CN-HE-TS": "河北省 · 唐山市",
+    "CN-JS-CZ": "江苏省 · 常州市",
+    "CN-JS-NJ": "江苏省 · 南京市",
+    "CN-JS-NT": "江苏省 · 南通市",
+    "CN-JS-SZ": "江苏省 · 苏州市",
+    "CN-JS-WX": "江苏省 · 无锡市",
+    "CN-JS-XZ": "江苏省 · 徐州市",
+    "CN-LN-DL": "辽宁省 · 大连市",
+    "CN-SC-CD": "四川省 · 成都市",
+    "CN-SD-JN": "山东省 · 济南市",
+    "CN-SD-YT": "山东省 · 烟台市",
+    "CN-SH-SH": "上海市",
+    "CN-SN-XA": "陕西省 · 西安市",
+    "CN-ZJ-HZ": "浙江省 · 杭州市",
+    "CN-ZJ-NB": "浙江省 · 宁波市",
+    "CN-ZJ-WZ": "浙江省 · 温州市",
     "CN-BJ-BJ": "北京市",
     "CN-TJ-TJ": "天津市",
     "CN-HN-CS": "湖南省 · 长沙市",
@@ -333,11 +360,55 @@ class RouteDetail(PublicJSONView):
         return success_response(public_detail(version))
 
 
+def simulation_data(row):
+    scene = getattr(row, "simulation", None) or FieldSimulation()
+    stale = not scene.heartbeat or timezone.now() - scene.heartbeat > timedelta(seconds=90)
+    message = scene.message
+    if scene.enabled and stale:
+        message = "等待模拟器启动或恢复"
+    return dict(available=getattr(settings, "FIELD_SIMULATOR", False), enabled=scene.enabled,
+                visitors=scene.visitors, hikers=scene.hikers, teams=scene.teams,
+                anonymous=scene.anonymous, message=message, heartbeat=scene.heartbeat)
+
+
+class AdminSimulation(ManagementJSONView):
+    @transaction.atomic
+    def post(self, request, destination_id):
+        self.require(request, "edit")
+        if not getattr(settings, "FIELD_SIMULATOR", False):
+            raise APIError("SIMULATION_DISABLED", status_code=403)
+        row = get_object_or_404(Destination.objects.select_for_update(), uuid=destination_id)
+        s.require_destination(request.user, row)
+        data = validated(inputs.SimulationInput, request.data)
+        if data["enabled"] and (row.status != "published" or not row.active_boundary
+                                or row.active_boundary.quality != "verified"):
+            raise APIError("BOUNDARY_NOT_VERIFIED", status_code=409)
+        scene, _ = FieldSimulation.objects.get_or_create(destination=row)
+        if any(getattr(scene, k) != v for k, v in data.items()):
+            FieldSimulation.objects.filter(pk=scene.pk).update(
+                **data, changed_by=request.user, generation=uuid4(), heartbeat=None,
+                message="等待启动" if data["enabled"] else "等待清理")
+        return success_response(simulation_data(Destination.objects.get(pk=row.pk)))
+
+
 class AdminDestinations(ManagementJSONView):
     def get(self, request):
         actions = self.require(request, "view")
         filters = validated(inputs.AdminListInput, request.query_params)
-        query = s.search_destinations(s.destination_query(), filters["q"], filters["region"])
+        term = filters["q"]
+        query = s.search_destinations(s.destination_query(), "", filters["region"])
+        if term:
+            codes = [code for code, name in REGION_NAMES.items() if term in name]
+            match = (Q(name__icontains=term) | Q(region_code__icontains=term) | Q(region_code__in=codes)
+                     | Q(aliases__normalized_alias__contains=s.normalize_alias(term)))
+            try:
+                match |= Q(uuid=UUID(term))
+            except ValueError:
+                pass
+            query = query.filter(match).distinct()
+        query = query.select_related("simulation").defer("simulation__sessions")
+        if filters["simulated"] is not None:
+            query = query.filter(simulation__enabled=True) if filters["simulated"] else query.exclude(simulation__enabled=True)
         allowed = s.operator_regions(request.user)
         if allowed:
             query = query.filter(region_code__in=allowed)
@@ -347,9 +418,14 @@ class AdminDestinations(ManagementJSONView):
         if filters["has_boundary"] is not None:
             query = query.filter(active_boundary__isnull=not filters["has_boundary"])
         rows, cursor = page(request, query, filters)
+        if filters.get("simulation_only"):
+            return success_response({"items": [
+                {"id": str(row.uuid), "simulation": simulation_data(row)} for row in rows
+            ], "next_cursor": cursor})
         counts = s.destination_review_counts(rows)
         return success_response({"items": [
-            s.destination_data(row, admin_actions=actions, review_count=counts[row.pk]) for row in rows
+            dict(s.destination_data(row, admin_actions=actions, review_count=counts[row.pk]),
+                 simulation=simulation_data(row)) for row in rows
         ], "next_cursor": cursor})
 
     def post(self, request):

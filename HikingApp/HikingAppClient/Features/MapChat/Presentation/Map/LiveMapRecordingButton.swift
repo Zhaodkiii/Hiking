@@ -2,26 +2,42 @@ import SwiftUI
 
 extension HikingRecordingSession {
     /// Prepare the recording screen without starting GPS or changing an existing activity.
-    func prepareMapRecording(route: HikingPublishedRoute?,
+    func prepareMapRecording(route: HikingPublishedRoute?, planID: String? = nil,
                              load: (String) async throws -> HikingPublishedRoute) async throws {
         try Task.checkCancellation()
         guard !canResume else { return }
+        let plan = planID.flatMap(UUID.init(uuidString:))
+        guard planID == nil || plan != nil else { throw ChatFailure.protocolMismatch }
         guard let route else {
+            if let plan {
+                guard prepareForPlan(.init(planID: plan, versionID: nil), route: nil) else {
+                    throw TrackStoreError(message: L10n.ui("请先结束当前活动，或检查本机记录库是否可用。"))
+                }
+                return
+            }
             if mapReferenceID != nil || chatPlanID != nil { try applySavedReference(nil) }
             return
         }
         let full = try await load(route.versionId)
         try Task.checkCancellation()
         guard !canResume else { return }
-        guard full.id == route.id, full.versionId == route.versionId,
-              selectPublishedReference(full) else {
-            throw TrackStoreError(message: L10n.ui("无法使用这条参考线路，请检查版本、权限和本机空间。"))
+        let invalidRoute = TrackStoreError(message: L10n.ui("无法使用这条参考线路，请检查版本、权限和本机空间。"))
+        guard full.id == route.id, full.versionId == route.versionId else { throw invalidRoute }
+        let selected: Bool
+        if let plan {
+            guard let version = UUID(uuidString: full.versionId) else { throw ChatFailure.protocolMismatch }
+            selected = prepareForPlan(.init(planID: plan, versionID: version), route: full, requireRoute: true)
+        } else {
+            selected = selectPublishedReference(full)
         }
+        guard selected else { throw invalidRoute }
     }
 }
 
 struct LiveMapRecordingButton: View {
     let route: HikingPublishedRoute?
+    var channel: RecordingLiveSession.EntryChannel?
+    var commentsEnabled = true
     @EnvironmentObject private var session: HikingRecordingSession
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.placeOpenRecording) private var openRecording
@@ -73,10 +89,25 @@ struct LiveMapRecordingButton: View {
             guard let request else { return }
             defer { self.request = nil }
             do {
-                try await session.prepareMapRecording(route: request == .free ? nil : route) { version in
-                    try await runtime.destinationAPI.routeForFollowing(versionID: version)
+                let account = runtime.destinationAPI.accountID
+                let planID: String?
+                if case .team(let id) = channel { planID = id } else { planID = nil }
+                try await session.prepareMapRecording(route: request == .free ? nil : route, planID: planID) { version in
+                    if planID != nil {
+                        return try await TrailTeamSession.verifiedRoute(version, destinationID: route?.destinationId,
+                                                                         api: runtime.destinationAPI)
+                    }
+                    return try await runtime.destinationAPI.routeForFollowing(versionID: version)
                 }
                 try Task.checkCancellation()
+                guard account == runtime.destinationAPI.accountID else { throw CancellationError() }
+                let live = session.liveInteraction
+                if !session.canResume, let channel, let account {
+                    live.mapEntry = .init(account: account, channel: channel, comments: commentsEnabled)
+                } else if session.canResume, !live.joined, runtime.activeRoom != nil {
+                    // Release the hidden page so the current recording can restore its own channel.
+                    runtime.close()
+                }
                 openRecording()
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }

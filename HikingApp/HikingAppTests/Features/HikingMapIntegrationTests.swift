@@ -91,7 +91,7 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let canvas = TrackingMap()
-        let host = RecordingMapHost(map: canvas, surface: "test")
+        let host = FullScreenMapHost(map: canvas, surface: "test")
         window.addSubview(host)
         let full = window.bounds.size
         for delta: CGFloat in [0, 1.0 / 3, 2.0 / 3, -320, -1.0 / 3, 0] {
@@ -138,9 +138,10 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         }
         try check(HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
             destination: nil, routes: [], places: [], now: .now, selectedID: .constant(nil),
-            showTracks: false, mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: .testLive))
-        try check(ChatMapCanvas(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
-            destination: nil, lines: [], areas: [], places: [], now: .now, focus: nil))
+            showTracks: false, mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: .channel("fixture")))
+        try check(HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
+            destination: nil, routes: [], places: [], now: .now, selectedID: .constant(nil),
+            showTracks: true, mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: .channel("team")))
     }
 
     @MainActor func testRecordingSheetsOnlyReframeMap() {

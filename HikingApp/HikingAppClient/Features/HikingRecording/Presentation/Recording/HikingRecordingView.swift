@@ -116,6 +116,7 @@ extension View {
     func recordingTab<Page: View>(active: Bool, @ViewBuilder page: () -> Page) -> some View {
         ZStack {
             self
+                .environment(\.recordingMapPresented, active)
                 .opacity(active ? 0 : 1)
                 .allowsHitTesting(!active)
                 .accessibilityHidden(active)
@@ -314,6 +315,7 @@ struct HikingRecordingView: View {
                              recordingTools: recordingOnMap
                                 ? RecordingMapTools(session: session, live: live) : nil,
                              channelSession: recordingOnMap ? live : nil,
+                             boundaryID: live.room?.destinationId,
                              routeGuidance: recordingOnMap ? AnyView(RecordingChannelNotice(live: live, session: session) {
                                  if session.recordingRouteOffCourse(at: .now) { overviewID += 1 }
                                  else { live.present(.routes) }

@@ -1,30 +1,36 @@
 import MapKit
 import SwiftUI
 
-struct HikingTeamChatMap: View {
+struct TeamMapChannel: View {
     let room: ChatRoom
     let sharing: ChatPublicShare
     let onMention: (String) -> Void
     let onProfile: (ChatAuthor) -> Void
     let more: AnyView
+    @Binding var showDanmaku: Bool
     let comments: AnyView
     let chatBar: AnyView
     let composing: Bool
     let showingChat: Bool
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
-    @StateObject private var layer = LiveAvatarLayer(load: HikingTeamChatMap.avatar)
+    @Environment(\.recordingMapPresented) private var covered
+    private var suspended: Bool { covered || phase == .background }
+    @StateObject private var layer = LiveAvatarLayer(load: TeamMapChannel.avatar)
 
     @MainActor private static func avatar(_ person: LivePerson) async -> UIImage? {
         await AvatarImages.load(person.author.avatarUrl)
     }
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var teamList = false
-    @State private var focus: String?
+    @State private var focus: HikingMapSearchTarget?
+    @State private var showRoutes = true
     @State private var pendingProfile: ChatAuthor?
     @State private var expires: Date?
     @State private var destination: HikingDestination?
-    @State private var lines: [[CLLocationCoordinate2D]] = []
+    @State private var route: HikingPublishedRoute?
+    @State private var routeFailed = false
+    private var lines: [[CLLocationCoordinate2D]] { route?.geometry?.lines ?? [] }
     @State private var people: [LivePerson] = []
     @State private var showPeople = true
     @State private var refreshFailed = false
@@ -49,20 +55,32 @@ struct HikingTeamChatMap: View {
         teamMap
             .overlay(alignment: .bottom) {
                 VStack(spacing: 10) {
-                    comments
-                    if !composing { teamLocation }
+                    if !composing {
+                        if let team = room.team, room.state == "open" {
+                            LiveMapRecordingButton(route: showRoutes ? route : nil,
+                                                   channel: .team(team.planId), commentsEnabled: showDanmaku)
+                                .id(team.routeVersionId)
+                                .disabled(!recording.canResume && showRoutes && team.routeVersionId != nil && route == nil)
+                        }
+                        teamLocation
+                    }
                     chatBar
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar { mapToolbar }
-            .overlay(alignment: .top) { controls }
+            .overlay(alignment: .top) { controls.padding(.trailing, 58) }
             .sheet(isPresented: $teamList, onDismiss: {
                 defer { pendingProfile = nil }
                 if let pendingProfile, runtime.activeRoom?.id == room.id { onProfile(pendingProfile) }
             }) {
                 ChatTeamRoster(members: room.team?.members ?? [], people: people, showing: showPeople,
-                    locate: { focus = $0; teamList = false },
+                    locate: { id in
+                        if let point = people.first(where: { $0.id == id && $0.expiresAt > now }) {
+                            focus = .init(name: point.name, coordinate: point.coordinate)
+                        }
+                        teamList = false
+                    },
                     profile: { pendingProfile = $0; teamList = false })
             }
             .confirmationDialog(L10n.ui("仅向当前队员共享精确位置"), isPresented: $confirm, titleVisibility: .visible) {
@@ -73,19 +91,20 @@ struct HikingTeamChatMap: View {
             } message: {
                 Text(L10n.ui("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。"))
             }
-            .onChange(of: phase) { _, value in if value == .background { clear() } }
+            .onChange(of: suspended) { if suspended { clear(); sharing.stop() } }
             .onChange(of: recordingHere) { _, active in
                 if !active { duration = 0 }
             }
             .onChange(of: room.revision) { _, _ in clear() }
             .onDisappear { if !showingChat { clear() } }
-            .task(id: "\(room.id)-\(room.revision)-\(phase == .background)") {
-                if phase != .background { await monitor() }
+            .task(id: "\(room.id)-\(room.revision)-\(room.team?.routeVersionId ?? "")-\(retry)-\(suspended)") {
+                if !suspended { await monitor() }
             }
-            .task(id: "\(generation)-\(retry)-\(showPeople)-\(canShare)-\(phase == .background)") {
-                if phase != .background && showPeople && canShare { await monitorPeople() }
+            .task(id: "\(generation)-\(retry)-\(showPeople)-\(canShare)-\(suspended)") {
+                if !suspended && showPeople && canShare { await monitorPeople() }
             }
-            .task {
+            .task(id: suspended) {
+                guard !suspended else { return }
                 while !Task.isCancelled {
                     now = Date().addingTimeInterval(offset)
                     if people.contains(where: { $0.expiresAt <= now }) {
@@ -98,19 +117,12 @@ struct HikingTeamChatMap: View {
     }
 
     private var teamMap: some View {
-        ChatMapCanvas(layer: layer, people: visiblePeople, destination: destination, lines: lines,
-                      areas: [], places: room.places ?? [], now: now, focus: focus)
-            .overlay {
-                // Keep the map interactive, including native annotation selection.
-                ZStack {
-                    Color.mint.opacity(0.045)
-                    LinearGradient(colors: [.black.opacity(0.13), .clear, .clear, .black.opacity(0.12)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            .ignoresSafeArea()
+        HikingLiveMapCanvas(layer: layer, people: visiblePeople, destination: destination,
+                            routes: route.map { [$0] } ?? [], places: room.places ?? [], now: now,
+                            selectedID: .constant(route?.versionId), showRoutes: $showRoutes,
+                            showPeople: $showPeople, showDanmaku: $showDanmaku, onProfile: onProfile,
+                            hasRoom: true, home: .channel(room.id), comments: comments,
+                            focusTarget: focus, teamChannel: true)
             .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
                    onDismiss: {
                 defer { pendingProfile = nil }
@@ -184,6 +196,9 @@ struct HikingTeamChatMap: View {
 
     private var controls: some View {
         VStack(alignment: .trailing, spacing: 8) {
+            if showRoutes && routeFailed {
+                Button(L10n.ui("重新加载")) { retry = UUID() }.buttonStyle(.glass)
+            }
             if !runtime.connected || refreshFailed {
                 Button {
                     retry = UUID()
@@ -220,15 +235,19 @@ struct HikingTeamChatMap: View {
 
     private func monitor() async {
         let epoch = generation
+        routeFailed = false
+        if route?.versionId != room.team?.routeVersionId { route = nil }
         if let id = room.destinationId {
             let place = try? await runtime.destinationAPI.destination(id)
             guard !Task.isCancelled, epoch == generation else { return }
             destination = place
         }
-        if let id = room.team?.routeVersionId {
-            let result = try? await runtime.destinationAPI.routeForFollowing(versionID: id)
+        if let id = room.team?.routeVersionId, route == nil {
+            let result = try? await TrailTeamSession.verifiedRoute(id, destinationID: room.destinationId,
+                                                                   api: runtime.destinationAPI)
             guard !Task.isCancelled, epoch == generation else { return }
-            lines = result?.geometry?.lines ?? []
+            route = result
+            routeFailed = result == nil
         }
     }
 

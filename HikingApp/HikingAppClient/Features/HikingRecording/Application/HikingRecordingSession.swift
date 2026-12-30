@@ -662,13 +662,14 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         locationMessage = L10n.ui("已保留导入的线路，继续记录将开启新轨迹段。")
     }
 
-    func prepareForPlan(_ plan: HikingPlanRecordingContext, route: HikingPublishedRoute?) -> Bool {
+    func prepareForPlan(_ plan: HikingPlanRecordingContext, route: HikingPublishedRoute?, requireRoute: Bool = false) -> Bool {
         guard phase == .ready, store != nil else { return false }
         if let route, UUID(uuidString: route.versionId) == plan.versionID,
            selectPublishedReference(route) {
             preparedPlan = plan
             return true
         }
+        guard !requireRoute else { return false }
         referenceRecordID = nil
         publishedReference = nil
         referenceSegments = []

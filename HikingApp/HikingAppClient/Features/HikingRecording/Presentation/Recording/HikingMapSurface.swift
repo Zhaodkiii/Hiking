@@ -2,145 +2,6 @@ import SwiftUI
 import MapKit
 import Combine
 
-extension MKUserTrackingMode {
-    var hikingButton: (symbol: String, title: String, next: MKUserTrackingMode) {
-        switch self {
-        case .follow: ("location.fill", L10n.ui("北向跟随"), .followWithHeading)
-        case .followWithHeading: ("location.north.line.fill", L10n.ui("航向跟随"), .none)
-        default: ("location", L10n.ui("自由浏览"), .follow)
-        }
-    }
-
-    func hikingBearing(compass: CLLocationDirection?, fix: CLLocation) -> CLLocationDirection? {
-        guard self != .none else { return nil }
-        if let compass, (0..<360).contains(compass) { return compass }
-        guard (0..<360).contains(fix.course), fix.speed >= 0.5, (0...50).contains(fix.horizontalAccuracy),
-              abs(fix.timestamp.timeIntervalSinceNow) <= 30 else { return nil }
-        return fix.course
-    }
-}
-
-// Only MapKit changes the displayed mode. SwiftUI updates never reapply a stale request.
-@MainActor final class HikingMapTracking: ObservableObject {
-    @Published private(set) var mode: MKUserTrackingMode = .none
-    private weak var map: MKMapView?
-    private var authorized = false
-    private var wasPaused = false
-    private var wasPreview = false
-    private var awaitingFix = false
-    private var followAnimated = true
-    private var enteringHeading = false
-
-    static func allowed(_ status: CLAuthorizationStatus) -> Bool {
-        status == .authorizedAlways || status == .authorizedWhenInUse
-    }
-
-    static func symbol(for mode: MKUserTrackingMode, authorization: CLAuthorizationStatus) -> String {
-        allowed(authorization) ? mode.hikingButton.symbol : "location.slash"
-    }
-
-    static func markerCoordinate(raw: CLLocationCoordinate2D, native: CLLocationCoordinate2D,
-                                 offline: Bool) -> CLLocationCoordinate2D {
-        let projected = HikingCoordinates.mapPoint(raw)
-        let point = MKMapPoint(native)
-        let rawDistance = point.distance(to: MKMapPoint(raw))
-        let projectedDistance = point.distance(to: MKMapPoint(projected))
-        // Do not confuse ordinary offsets between two GPS samples with a datum change.
-        guard min(rawDistance, projectedDistance) < 80 else { return native }
-        if offline && projectedDistance + 30 < rawDistance { return raw }
-        if !offline && rawDistance + 30 < projectedDistance { return projected }
-        return native
-    }
-
-    func configure(_ view: MKMapView, authorization: CLAuthorizationStatus, animated: Bool,
-                   paused: Bool = false, preview: Bool = false) {
-        let allowed = Self.allowed(authorization) && !preview
-        let resumed = wasPaused && !paused
-        let leavingPreview = wasPreview && !preview
-        wasPaused = paused
-        wasPreview = preview
-        guard view !== map || allowed != authorized || resumed else { return }
-        enteringHeading = false
-        let initial: MKUserTrackingMode = authorized && !resumed
-            ? (map?.userTrackingMode ?? mode) : .follow
-        map = view
-        authorized = allowed
-        awaitingFix = allowed && leavingPreview
-        followAnimated = animated
-        DispatchQueue.main.async { [weak self, weak view] in
-            guard let self, let view, map === view, authorized == allowed, view.delegate != nil else { return }
-            view.showsUserLocation = allowed
-            if awaitingFix {
-                locationReady(on: view)
-            } else {
-                select(allowed ? initial : .none, animated: animated)
-            }
-            synchronize(view)
-        }
-    }
-
-    // Recovery initially shows the saved track. Starting follow before MapKit has a
-    // fresh fix can first zoom out to a coarse region and immediately zoom back in.
-    func locationReady(on view: MKMapView) {
-        guard map === view, awaitingFix, let fix = view.userLocation.location,
-              fix.horizontalAccuracy >= 0, abs(fix.timestamp.timeIntervalSinceNow) < 30 else { return }
-        select(.follow, animated: followAnimated)
-    }
-
-    func selectFromControl(_ request: MKUserTrackingMode, heading: CLLocationDirection?, animated: Bool) {
-        guard request == .followWithHeading, authorized, let map,
-              map.userTrackingMode != request, !enteringHeading,
-              let fix = map.userLocation.location, fix.horizontalAccuracy >= 0,
-              map.bounds.width > 0, map.bounds.height > 0,
-              let camera = map.camera.copy() as? MKMapCamera else {
-            select(request, animated: animated)
-            return
-        }
-
-        // Measure across the screen, independent of the map's rotation.
-        let bounds = map.bounds
-        let left = map.convert(CGPoint(x: bounds.minX, y: bounds.midY), toCoordinateFrom: map)
-        let right = map.convert(CGPoint(x: bounds.maxX, y: bounds.midY), toCoordinateFrom: map)
-        let width = MKMapPoint(left).distance(to: MKMapPoint(right))
-        guard width.isFinite, width > 0, !(150...250).contains(width),
-              camera.centerCoordinateDistance > 0 else {
-            select(request, animated: animated)
-            return
-        }
-
-        awaitingFix = false
-        camera.centerCoordinate = map.userLocation.coordinate
-        camera.centerCoordinateDistance *= 200 / width
-        if let heading, (0..<360).contains(heading) { camera.heading = heading }
-        // Let the camera settle before handing rotation back to MapKit.
-        enteringHeading = animated
-        map.setCamera(camera, animated: animated)
-        if !animated { select(request, animated: false) }
-    }
-
-    func finishHeadingTransition(on view: MKMapView) {
-        guard enteringHeading, map === view else { return }
-        select(.followWithHeading, animated: true)
-    }
-
-    func cancelHeadingTransition() {
-        enteringHeading = false
-    }
-
-    func select(_ request: MKUserTrackingMode, animated: Bool) {
-        enteringHeading = false
-        awaitingFix = false
-        guard let map, authorized || request == .none, map.userTrackingMode != request else { return }
-        map.setUserTrackingMode(request, animated: animated)
-    }
-
-    func synchronize(_ view: MKMapView) {
-        guard map === view else { return }
-        let current: MKUserTrackingMode = authorized ? view.userTrackingMode : .none
-        if current != mode { mode = current }
-    }
-}
-
 #if DEBUG
 extension EnvironmentValues {
     @Entry var debugHikePicker: Binding<Bool> = .constant(false)
@@ -176,6 +37,7 @@ struct HikingMapSurface: View {
     var draftWaypoint: HikingWaypoint? = nil
     var recordingTools: RecordingMapTools? = nil
     var channelSession: RecordingLiveSession? = nil
+    var boundaryID: String? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
     var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -195,6 +57,7 @@ struct HikingMapSurface: View {
     let onClose: () -> Void
 
     @Environment(\.destinationAPI) private var destinationAPI
+    @State private var boundaryPlace: HikingDestination?
     @State private var offlineTiles: HikingRasterTiles?
     @State private var showOffline = false
     @State private var style = TrailMapStyle.standard
@@ -256,6 +119,8 @@ struct HikingMapSurface: View {
                      onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
                      highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
                      heading: heading,
+                     boundaryPlace: boundaryPlace?.id == boundaryID && previewID == nil ? boundaryPlace : nil,
+                     boundaryAPI: destinationAPI,
                      focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, inspector: inspector, onLive: onLive, overviewID: overviewID,
                      nextMarker: nextMarker, previewID: previewID, offRoutePoint: offRoutePoint)
             .id(showOffline ? offlineTiles?.version : nil)
@@ -263,6 +128,12 @@ struct HikingMapSurface: View {
         ZStack {
             canvas
             controls
+        }
+        .task(id: boundaryID) {
+            boundaryPlace = nil
+            guard let boundaryID, let destinationAPI else { return }
+            let place = try? await destinationAPI.destination(boundaryID)
+            if !Task.isCancelled, place?.id == boundaryID { boundaryPlace = place }
         }
         .task(id: referenceID) {
             await loadOfflineMap()
@@ -472,6 +343,11 @@ struct HikingMapSurface: View {
                     if details {
                         Toggle(L10n.ui("地图兴趣点"), isOn: $showPlaces)
                         Toggle(L10n.ui("本次轨迹"), isOn: $showTrack)
+                        if !showOffline, boundaryPlace?.sourceKind == "osm",
+                           let copyright = URL(string: "https://www.openstreetmap.org/copyright") {
+                            Link(L10n.ui("边界数据 © OpenStreetMap contributors · ODbL"), destination: copyright)
+                                .font(.footnote)
+                        }
                     } else {
                         Text(L10n.ui("底图")).font(.headline)
                         if let offlineTiles {
@@ -579,17 +455,6 @@ struct HikingMapSurface: View {
     }
 }
 
-private enum TrailMapStyle: String, CaseIterable {
-    case standard = "标准", hybrid = "混合", satellite = "卫星"
-    var symbol: String {
-        switch self {
-        case .standard: "map"
-        case .hybrid: "square.2.layers.3d"
-        case .satellite: "globe.asia.australia.fill"
-        }
-    }
-}
-
 private final class HikingPositionView: MKAnnotationView {
     private let beam = CAGradientLayer()
     private var targetAngle: CGFloat?
@@ -668,14 +533,6 @@ private final class HikingPositionView: MKAnnotationView {
     }
 }
 
-class TrailMapCanvas: MKMapView {
-    var afterLayout: ((MKMapView) -> Void)?
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        afterLayout?(self)
-    }
-}
-
 nonisolated final class HikingWaypointHighlight: MKPointAnnotation {
     // Only a new, unsaved waypoint uses the generic green location flag.
     let savedPoint: HikingWaypoint?
@@ -686,9 +543,8 @@ nonisolated final class HikingWaypointHighlight: MKPointAnnotation {
     }
 }
 
-typealias RecordingMapHost = FullScreenMapHost<TrailMapCanvas>
-
-private struct TrailMapView: UIViewRepresentable {
+private struct TrailMapView: HikingMapContent {
+    var mapMode: HikingMapActivity { .recording }
     let makeCanvas: () -> TrailMapCanvas
     let deferUpdates: Bool
     let paused: Bool
@@ -717,6 +573,8 @@ private struct TrailMapView: UIViewRepresentable {
     var highlightedWaypointID: String? = nil
     var draftWaypoint: HikingWaypoint? = nil
     let heading: CLLocationDirection?
+    let boundaryPlace: HikingDestination?
+    let boundaryAPI: DestinationAPI?
     let focusTarget: HikingMapSearchTarget?
     let onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
     let nearbyTeams: [NearbyTeam]
@@ -731,55 +589,39 @@ private struct TrailMapView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> RecordingMapHost {
-        let map = makeCanvas()
-        map.delegate = context.coordinator
-        context.coordinator.tracking = tracking
+    func createMap() -> TrailMapCanvas { makeCanvas() }
+
+    func configure(_ map: TrailMapCanvas, coordinator: Coordinator) {
+        coordinator.tracking = tracking
         if let tiles, let offline = try? HikingRasterOverlay(tiles: tiles) {
-            context.coordinator.useWGS84 = true
+            coordinator.useWGS84 = true
             map.addOverlay(offline, level: .aboveRoads)
         }
-        map.showsCompass = false
-        map.showsScale = false
         let compass = MKCompassButton(mapView: map)
         compass.compassVisibility = .adaptive
         compass.translatesAutoresizingMaskIntoConstraints = false
         compass.accessibilityIdentifier = "recording.compass"
         map.addSubview(compass)
-        let state = context.coordinator
+        let state = coordinator
         state.compassTop = compass.topAnchor.constraint(equalTo: map.safeAreaLayoutGuide.topAnchor)
         state.compassLeading = compass.leadingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.leadingAnchor, constant: 18)
         state.compassTrailing = compass.trailingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.trailingAnchor, constant: -18)
         state.positionCompass(top: toolbarHeight, onRight: compassOnRight)
         state.compassTop?.isActive = true
-        return RecordingMapHost(map: map, surface: "recording")
     }
 
-    func updateUIView(_ host: RecordingMapHost, context: Context) {
-        let map = host.map
+    func render(_ map: TrailMapCanvas, coordinator: Coordinator) {
         // Keep the last frame's margins, overlays and annotations stable through
         // chat navigation. The recorder keeps collecting fixes independently.
         guard !deferUpdates else { return }
-        let state = context.coordinator
+        let state = coordinator
         state.positionCompass(top: toolbarHeight, onRight: compassOnRight)
         map.afterLayout = { [weak state] view in
             state?.fitReferenceIfVisible(on: view, bottomInset: bottomInset, animated: false)
         }
         state.bottomInset = bottomInset
         if state.style != style || state.showsPlaces != showPlaces || state.recordingStyle != isRecordingActivity {
-            let poi: MKPointOfInterestFilter = showPlaces ? .includingAll : .excludingAll
-            switch style {
-            case .standard:
-                let config = MKStandardMapConfiguration(elevationStyle: isRecordingActivity ? .flat : .realistic, emphasisStyle: isRecordingActivity ? .muted : .default)
-                config.pointOfInterestFilter = poi
-                map.preferredConfiguration = config
-            case .hybrid:
-                let config = MKHybridMapConfiguration(elevationStyle: .realistic)
-                config.pointOfInterestFilter = poi
-                map.preferredConfiguration = config
-            case .satellite:
-                map.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .realistic)
-            }
+            style.apply(to: map, muted: isRecordingActivity, showPlaces: showPlaces)
             state.recordingStyle = isRecordingActivity
             state.style = style
             state.showsPlaces = showPlaces
@@ -791,11 +633,11 @@ private struct TrailMapView: UIViewRepresentable {
         state.heading = heading
         state.onDiscoveryCenter = onDiscoveryCenter
         state.reportDiscoveryCenter(map)
-        state.updateTeams(nearbyTeams, on: map, select: onNearby)
+        state.updateBoundary(boundaryPlace, api: boundaryAPI, on: map)
+        state.community.updateTeams(nearbyTeams, on: map, offline: state.useWGS84, select: onNearby)
         state.inspector = inspector
-        inspector?.map = map
-        inspector?.offline = state.useWGS84
-        state.updateLive(livePeople, on: map, select: onLive)
+        state.community.updatePeople(livePeople, on: map, now: Date(), offline: state.useWGS84,
+                                     inspector: inspector, select: onLive)
         state.showMarker(nextMarker, on: map)
         state.waypointLayer.onSelect = onWaypointSelect
         state.waypointLayer.onCluster = onWaypointCluster
@@ -825,18 +667,29 @@ private struct TrailMapView: UIViewRepresentable {
                         draft: draftWaypoint != nil, on: map, animated: !reduceMotion, sheetGrew: sheetGrew)
     }
 
-    static func dismantleUIView(_ host: RecordingMapHost, coordinator: Coordinator) {
-        let map = host.map
+    static func releaseMap(_ map: TrailMapCanvas, coordinator: Coordinator) {
+        coordinator.boundaries.clear(map)
+        coordinator.community.avatars.detach(from: map)
         coordinator.inspector?.detach(from: map)
         coordinator.cancelFit()
         coordinator.resumeFollow?.cancel()
-        map.delegate = nil
-        map.showsUserLocation = false
-        map.afterLayout = nil
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var useWGS84 = false
+        let boundaries = HikingBoundaryOverlay()
+        private var boundary: (place: HikingDestination, api: DestinationAPI)?
+
+        func updateBoundary(_ place: HikingDestination?, api: DestinationAPI?, on map: MKMapView) {
+            // Offline tiles take WGS84, while destination polygons use Apple's display projection.
+            guard !useWGS84, let place, let api else {
+                if boundary != nil { boundaries.clear(map); boundary = nil }
+                return
+            }
+            boundary = (place, api)
+            boundaries.update(map, places: [place], api: api)
+        }
+
         private func display(_ point: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
             useWGS84 ? point : HikingCoordinates.mapPoint(point)
         }
@@ -865,9 +718,7 @@ private struct TrailMapView: UIViewRepresentable {
         let waypointLayer = HikingMapWaypoints()
         var waypointClusterPresented: Bool?
         weak var inspector: LiveHikeInspector?
-        private let liveLayer = LiveAvatarLayer { await AvatarImages.load($0.author.avatarUrl) }
-        private var onLive: (([LivePerson]) -> Void)?
-        private var liveSource: [LivePerson] = []
+        let community = MapCommunityLayer(avatars: LiveAvatarLayer { await AvatarImages.load($0.author.avatarUrl) })
         private var markerPin: MKPointAnnotation?
         private var activeWaypoint: String?
         private var highlightPin: MKPointAnnotation?
@@ -910,48 +761,6 @@ private struct TrailMapView: UIViewRepresentable {
             }
         }
 
-        private var teamPins: [String: NearbyTeamPin] = [:]
-        private var onNearby: (([NearbyTeam]) -> Void)?
-
-        func updateTeams(_ teams: [NearbyTeam], on map: MKMapView, select: (([NearbyTeam]) -> Void)?) {
-            onNearby = select
-            guard !teams.isEmpty || !teamPins.isEmpty else { return }
-            // Several leaders can share one public grid cell. Keep one tappable marker for all of them.
-            let groups = Dictionary(grouping: teams) { "\($0.lat),\($0.lon)" }
-            for key in Array(teamPins.keys) where groups[key] == nil {
-                if let pin = teamPins.removeValue(forKey: key) { map.removeAnnotation(pin) }
-            }
-            for (key, group) in groups {
-                guard let first = group.first else { continue }
-                let pin = teamPins[key] ?? NearbyTeamPin()
-                pin.teams = group
-                let suffix = first.locationAge(at: Date()) ?? (first.locationSource == "member" ? L10n.ui("队员位置") : nil)
-                let title = group.count > 1 ? L10n.ui("{1} 支队伍", "\(group.count)") : first.title
-                if pin.title != title {
-                    pin.title = title
-                }
-                (map.view(for: pin) as? NearbyTeamMarker)?.configure(title: title, detail: group.count == 1 ? suffix : nil)
-                if teamPins[key] == nil {
-                    pin.coordinate = display(.init(latitude: first.lat, longitude: first.lon))
-                    teamPins[key] = pin
-                    map.addAnnotation(pin)
-                }
-            }
-        }
-
-        func updateLive(_ people: [LivePerson], on map: MKMapView, select: (([LivePerson]) -> Void)?) {
-            guard !people.isEmpty || !liveSource.isEmpty else { return }
-            onLive = select
-            liveSource = people
-            // Keep model data in WGS84 and project only the display copy.
-            let pins = people.map { p in
-                LivePerson(id: p.id, author: p.author, area: p.area, coordinate: display(p.coordinate),
-                           avatarRevision: p.avatarRevision, sampledAt: p.sampledAt, expiresAt: p.expiresAt,
-                           isMine: p.isMine, outing: p.outing, look: p.look)
-            }
-            liveLayer.apply(pins, on: map, now: Date(), inspector: inspector)
-        }
-
         func showMarker(_ marker: HikingReferenceMarker?, on map: MKMapView) {
             guard let marker, CLLocationCoordinate2DIsValid(marker.coordinate) else {
                 if let markerPin { map.removeAnnotation(markerPin); self.markerPin = nil }
@@ -988,14 +797,7 @@ private struct TrailMapView: UIViewRepresentable {
         var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
 
         func reportDiscoveryCenter(_ map: MKMapView) {
-            guard let onDiscoveryCenter else { return }
-            let point = map.centerCoordinate
-            guard !map.bounds.isEmpty, map.region.span.latitudeDelta > 0,
-                  map.region.span.latitudeDelta < 1, CLLocationCoordinate2DIsValid(point) else {
-                onDiscoveryCenter(nil)
-                return
-            }
-            onDiscoveryCenter(useWGS84 ? point : HikingCoordinates.fromMap(point))
+            onDiscoveryCenter?(MapCommunityLayer.discoveryCenter(map, offline: useWGS84))
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
@@ -1004,6 +806,10 @@ private struct TrailMapView: UIViewRepresentable {
                 mapView.view(for: pin)?.transform = pin.rotation(on: mapView)
             }
             reportDiscoveryCenter(mapView)
+            if let boundary {
+                boundaries.update(mapView, places: [boundary.place], api: boundary.api)
+                boundaries.refreshStyle(mapView)
+            }
             updateWaypointLayout(on: mapView)
         }
 
@@ -1363,19 +1169,7 @@ private struct TrailMapView: UIViewRepresentable {
                 inspector?.selected = pin.markerID
                 return
             }
-            if let pin = view.annotation as? NearbyTeamPin {
-                mapView.deselectAnnotation(pin, animated: false)
-                let current = pin.teams.filter { $0.valid(at: Date()) }
-                if !current.isEmpty { onNearby?(current) }
-                return
-            }
-            if let annotation = view.annotation, liveLayer.select(annotation, on: mapView) {
-                let ids = Set(liveLayer.selection.map(\.id))
-                liveLayer.dismiss()
-                let members = liveSource.filter { ids.contains($0.id) && $0.expiresAt > Date() }
-                if !members.isEmpty { onLive?(members) }
-                return
-            }
+            if let annotation = view.annotation, community.select(annotation, on: mapView) { return }
             waypointLayer.selectCluster(view.annotation, on: mapView, keepSelected: waypointClusterPresented != nil)
         }
 
@@ -1414,17 +1208,7 @@ private struct TrailMapView: UIViewRepresentable {
                 configure(view, on: map, animated: false)
                 return view
             }
-            if let pin = annotation as? NearbyTeamPin {
-                let key = "nearby-team"
-                let marker = (map.dequeueReusableAnnotationView(withIdentifier: key) as? NearbyTeamMarker)
-                    ?? NearbyTeamMarker(annotation: pin, reuseIdentifier: key)
-                marker.annotation = pin
-                let first = pin.teams.count == 1 ? pin.teams.first : nil
-                let detail = first?.locationAge(at: Date()) ?? (first?.locationSource == "member" ? L10n.ui("队员位置") : nil)
-                marker.configure(title: pin.title, detail: detail)
-                return marker
-            }
-            if let view = liveLayer.view(for: annotation, on: map) { return view }
+            if let view = community.view(for: annotation, on: map) { return view }
             if let view = waypointLayer.view(for: annotation, on: map) {
                 if view is WaypointPhotoPin {
                     view.canShowCallout = false
@@ -1483,78 +1267,18 @@ private struct TrailMapView: UIViewRepresentable {
                 return renderer
             }
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
-            let renderer = MKPolylineRenderer(polyline: line)
             let isGuide = guides.contains { $0 === line }
             if line === deviationLine {
-                renderer.strokeColor = .systemOrange
-                renderer.lineWidth = 3
+                let renderer = MKPolylineRenderer(trail: line, color: .systemOrange, width: 3)
                 renderer.lineDashPattern = [5, 5]
                 return renderer
             }
-            renderer.strokeColor = isGuide ? .routeForest : .systemOrange
-            renderer.lineWidth = isGuide ? 6 : 4
-            renderer.lineCap = .round
-            renderer.lineJoin = .round
-            let casing = casings.contains(where: { $0 === line })
-            if casing {
-                renderer.strokeColor = .white
-                renderer.lineWidth = 8
+            if casings.contains(where: { $0 === line }) {
+                return MKPolylineRenderer(trail: line, color: .white, width: 8)
             }
-
-            return renderer
+            return MKPolylineRenderer(trail: line, color: isGuide ? .routeForest : .systemOrange, width: isGuide ? 6 : 4)
         }
 
-    }
-}
-
-nonisolated final class NearbyTeamPin: MKPointAnnotation {
-    var teams: [NearbyTeam] = []
-}
-
-private final class NearbyTeamMarker: MKAnnotationView {
-    private let label = UILabel()
-
-    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
-        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
-        displayPriority = .required
-        collisionMode = .rectangle
-        canShowCallout = false
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.22
-        layer.shadowRadius = 4
-        layer.shadowOffset = CGSize(width: 0, height: 2)
-        let symbol = UIImageView(image: UIImage(systemName: "person.2.fill"))
-        symbol.tintColor = .white
-        symbol.contentMode = .scaleAspectFit
-        symbol.frame = CGRect(x: 10, y: 8, width: 20, height: 18)
-        label.font = .preferredFont(forTextStyle: .subheadline).withSize(14)
-        label.textColor = .white
-        label.lineBreakMode = .byTruncatingTail
-        bounds.size = CGSize(width: 100, height: 44)
-        let pill = UIView()
-        pill.backgroundColor = .systemIndigo
-        pill.layer.cornerRadius = 17
-        pill.layer.borderColor = UIColor.white.cgColor
-        pill.layer.borderWidth = 1.5
-        pill.isUserInteractionEnabled = false
-        pill.addSubview(symbol)
-        pill.addSubview(label)
-        addSubview(pill)
-        pill.frame = CGRect(x: 0, y: 5, width: 100, height: 34)
-        pill.autoresizingMask = [.flexibleWidth]
-    }
-
-    required init?(coder: NSCoder) { fatalError("Programmatic annotation only") }
-
-    func configure(title: String?, detail: String?) {
-        label.numberOfLines = detail == nil ? 1 : 2
-        label.text = [title, detail].compactMap { $0 }.joined(separator: "\n")
-        accessibilityLabel = [L10n.ui("附近队伍"), title, detail].compactMap { $0 }.joined(separator: "，")
-        let width = min(114, ceil(label.intrinsicContentSize.width))
-        bounds.size = CGSize(width: width + 47, height: 44)
-        label.frame = CGRect(x: 35, y: 0, width: width, height: 34)
     }
 }
 

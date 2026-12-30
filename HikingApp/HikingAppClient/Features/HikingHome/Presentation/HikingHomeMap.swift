@@ -74,7 +74,8 @@ struct HikingHomeMap: View {
     }
 
     private var browse: HomeMapBrowse {
-        HomeMapBrowse(groups: search?.groups ?? groups, density: search == nil ? density : [], focus: liveGroup?.id ?? mapPreview?.focusID, live: liveGroup != nil,
+        HomeMapBrowse(groups: search?.groups ?? groups, density: search == nil ? density : [], focus: liveGroup?.id ?? mapPreview?.focusID,
+                      mode: liveGroup == nil ? .explore : .live,
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
@@ -175,6 +176,7 @@ struct HikingHomeMap: View {
                 await LiveRouteLoader.load(api: runtime.destinationAPI, destination: place, routes: liveGroup?.routes ?? [],
                                            loaded: $loaded, failed: $failed)
             }
+            .modifier(HomeMapTeams(live: live, activity: browse.mode))
             .modifier(HomeLiveHost(live: live, place: place, routes: items, selectRoute: selectRoute,
                                    directTarget: $directTarget, connection: $connection,
                                    reconnect: reconnect, showPeople: showPeople, routesVisibility: $routesVisibility,
@@ -227,7 +229,7 @@ struct HikingHomeMap: View {
                             showRoutes: $routesVisibility.visible,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onProfile: { live.member = $0 },
-                            hasRoom: live.room != nil, home: browse, comments: mapComments)
+                            hasRoom: live.room != nil, home: browse, comments: mapComments, discovery: live)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
                 live.sharing.stop()
@@ -272,11 +274,19 @@ struct HikingHomeMap: View {
         standaloneExit?()
     }
 
+    private func openTeams() {
+        guard runtime.destinationAPI.accountID != nil else { planning.signIn(); return }
+        guard live.checkTeamSwitch() else { return }
+        live.present(.team(.join))
+    }
+
     private var exploreHeader: some View {
         HStack {
             Button(L10n.ui("账户"), systemImage: "person.crop.circle", action: account)
                 .accessibilityIdentifier("hiking.home.account")
             Spacer()
+            Button(L10n.ui("队伍"), systemImage: "person.2", action: openTeams)
+                .accessibilityIdentifier("home.teams")
             Menu {
                 Picker(L10n.ui("显示内容"), selection: $layer) {
                     ForEach(HomeLayer.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
@@ -319,6 +329,8 @@ struct HikingHomeMap: View {
             }.buttonStyle(.plain).disabled(place == nil).accessibilityIdentifier("home.livePlace")
             Spacer()
             Menu {
+                Button(L10n.ui("队伍"), systemImage: "person.2", action: openTeams)
+                    .accessibilityIdentifier("home.teams")
                 if place != nil { Button(L10n.ui("地点详情"), systemImage: "mountain.2") { placeDetail = true } }
                 if live.sharing.request != nil {
                     Button(L10n.ui("停止共享位置"), systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
@@ -339,7 +351,9 @@ struct HikingHomeMap: View {
         VStack(spacing: 8) {
             if !live.composing && avatars.selection.isEmpty {
                 let route = routesVisibility.visible ? items.first { $0.versionId == selectedID } : nil
-                LiveMapRecordingButton(route: route)
+                LiveMapRecordingButton(route: route, channel: live.lastPlace.flatMap {
+                    live.room?.id == $0.id ? .place($0) : nil
+                }, commentsEnabled: live.commentsEnabled)
                     .id(route?.versionId)
                     .padding(.bottom, 8)
             }
@@ -374,18 +388,9 @@ struct HikingHomeMap: View {
                     reconnect += 1
                 }.font(.caption.bold()).buttonStyle(.glass)
             }
-            let controls = LiveMapChatControls(showDanmaku: $live.commentsEnabled, composing: $live.composing,
-                                               roomID: room.id, open: openChat)
-            if room.chatAllowsSend && !runtime.offline {
-                ChatComposer(room: room, sharing: live.sharing, reply: Binding(get: { live.session.draftReply }, set: { live.session.draftReply = $0 }),
-                             mention: $live.mention, mapControls: controls) { live.composing = false }
-            } else {
-                HStack {
-                    Text(runtime.offline ? L10n.ui("连接后可发送消息") : room.chatRestriction)
-                        .frame(maxWidth: .infinity, minHeight: 44).glassEffect()
-                    controls
-                }.padding(.horizontal)
-            }
+            MapMessageBar(room: room, session: live.session, mention: $live.mention,
+                          composing: $live.composing, showDanmaku: $live.commentsEnabled, open: openChat)
+                .id(room.id)
         } else if runtime.destinationAPI.accountID == nil {
             Button(L10n.ui("登录后参与现场聊天"), action: planning.signIn).buttonStyle(.glass).controlSize(.large)
         } else if let connection {

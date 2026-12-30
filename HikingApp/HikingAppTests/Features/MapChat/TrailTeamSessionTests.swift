@@ -259,6 +259,38 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         await Task.yield()
     }
 
+    @MainActor func testBrowseNearbyUsesOnlyRoundedMapCenterAndLeavesRecorderAlone() async throws {
+        var calls = 0
+        let client = try runtime { method, path, query, body, _ in
+            calls += 1
+            XCTAssertEqual(method, "GET")
+            XCTAssertEqual(path, "plan-live/nearby/")
+            XCTAssertEqual(query, ["lat": "31.23", "lon": "117.46"])
+            XCTAssertNil(body)
+            return Data("""
+                {"items":[{"plan_id":"p","title":"小队","leader_name":"队长","count":2,"max_people":5,
+                "lat":31.23,"lon":117.46,"pending":false,"sampled_at":"\(Date().ISO8601Format())",
+                "expires_at":"\(Date().addingTimeInterval(120).ISO8601Format())"}]}
+                """.utf8)
+        }
+        let recorder = TrailTeamSession()
+        recorder.bind(client)
+        let browse = TrailTeamSession()
+        browse.bind(client, recording: false)
+        let fix = CLLocation(coordinate: .init(latitude: 30, longitude: 119), altitude: 0,
+                             horizontalAccuracy: 5, verticalAccuracy: 10, timestamp: .now)
+        await browse.updateNearby(fix, mapCenter: nil)
+        XCTAssertEqual(calls, 0)
+        await browse.updateNearby(fix, mapCenter: .init(latitude: 31.23456, longitude: 117.45678))
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(browse.nearby.map(\.id), ["p"])
+        XCTAssertNil(browse.team)
+        XCTAssertFalse(browse.sharing)
+        XCTAssertTrue(client.recordingTeam === recorder)
+        await browse.updateNearby(fix, mapCenter: nil)
+        XCTAssertTrue(browse.nearby.isEmpty)
+    }
+
     @MainActor func testMapApplicationUsesPlanID() async throws {
         var calls = 0
         let client = try runtime { _, path, _, data, _ in
