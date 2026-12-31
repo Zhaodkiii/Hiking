@@ -1,4 +1,4 @@
-import CoreLocation
+import MapKit
 import SwiftUI
 import UIKit
 
@@ -69,12 +69,15 @@ struct HikingHomeSearchView: View {
                 session.motion.update(phase, offset: geometry.contentOffset.y + geometry.contentInsets.top)
             }
             .gesture(contentPan)
-            .opacity(session.selected == nil ? (travel > 0 ? 1 : 0) : min(1, max(0, travel / 24 - 1)))
+            .opacity(!session.hasPreview ? (travel > 0 ? 1 : 0) : min(1, max(0, travel / 24 - 1)))
             .allowsHitTesting(session.stop != .map)
             .accessibilityHidden(session.stop == .map)
             .overlay(alignment: .top) {
-                if let group = session.selected {
-                    previewCard(group)
+                if session.hasPreview {
+                    Group {
+                        if let group = session.selected { previewCard(group) }
+                        else if let window = session.regionWindow { regionCard(window) }
+                    }
                         .fixedSize(horizontal: false, vertical: true)
                         .contentShape(.rect)
                         .gesture(headerPan)
@@ -85,8 +88,11 @@ struct HikingHomeSearchView: View {
                 }
             }
         }
+        .task(id: session.regionWindow?.request) {
+            if let window = session.regionWindow, window.loading { await window.load(api: drawer.api) }
+        }
         .onChange(of: session.focused) {
-            if session.focused { session.stop = .list }
+            if session.focused { session.returnToResults() }
         }
         .listStyle(.plain)
         .buttonStyle(.plain)
@@ -149,6 +155,29 @@ struct HikingHomeSearchView: View {
                 .padding(.vertical, 8)
             }
         }
+    }
+
+    private func regionCard(_ window: HomeRegionWindow) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(window.moved ? L10n.ui("当前地图范围") : window.region.name).font(.headline).foregroundStyle(Color.primary)
+                if window.failed {
+                    Button(L10n.ui("加载失败，点此重试")) { window.refresh() }.foregroundStyle(.tint)
+                } else if !window.loading && window.places.isEmpty && window.routes.isEmpty {
+                    Text(L10n.ui("此区域暂无地点或线路"))
+                } else {
+                    Text(window.moved ? L10n.ui("{1} 条线路", "\(window.routes.count)") : window.region.context).foregroundStyle(.secondary)
+                }
+            }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if window.loading { ProgressView().controlSize(.small) }
+            Button(action: session.returnToResults) {
+                HStack(spacing: 6) {
+                    Text(L10n.ui("返回结果")).foregroundStyle(.tint)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.font(.subheadline).frame(minHeight: 44)
+            }.accessibilityIdentifier("home.region.back")
+        }.padding(.horizontal).padding(.vertical, 8)
     }
 
     private func previewCard(_ group: HomeExploreGroup) -> some View {
@@ -263,7 +292,7 @@ private struct DrawerSearchBar: UIViewRepresentable {
     func makeUIView(context: Context) -> UISearchBar {
         let bar = UISearchBar()
         bar.searchBarStyle = .minimal
-        bar.placeholder = L10n.ui("搜索地点或线路")
+        bar.placeholder = L10n.ui("搜索地点、线路或区域")
         bar.autocorrectionType = .no
         bar.autocapitalizationType = .none
         bar.searchTextField.accessibilityIdentifier = "hiking.home.search.field"
@@ -312,18 +341,41 @@ private struct HikingHomeSearchResults: View {
 
     @State private var initialLoadFinished = false
 
+    @State private var regions: [HomeRegion] = []
+    @State private var lookingUp = true
+    @State private var lookupFailed = false
+    @State private var retry = 0
+    private var wantsRegions: Bool { scope == .regions || scope == .all }
+    private var inRegion: Bool { session.regionWindow != nil }
+
     private var showPlaces: Bool {
-        scope != .routes && (!session.visiblePlaces.isEmpty || places.error != nil || places.cursor != nil)
+        if inRegion { return !session.visiblePlaces.isEmpty }
+        return scope != .regions && scope != .routes &&
+             (!session.visiblePlaces.isEmpty || places.error != nil || places.cursor != nil)
     }
 
     private var showRoutes: Bool {
-        scope != .places && (!session.visibleRoutes.isEmpty || routes.error != nil || routes.cursor != nil)
+        if inRegion { return !session.visibleRoutes.isEmpty }
+        return scope != .regions && scope != .places &&
+             (!session.visibleRoutes.isEmpty || routes.error != nil || routes.cursor != nil)
     }
 
     var body: some View {
         List {
-            if !showPlaces && !showRoutes {
-                if (scope != .routes && places.loading) || (scope != .places && routes.loading) {
+            if let window = session.regionWindow {
+                Button(action: session.returnToResults) {
+                    Label(L10n.ui("返回结果"), systemImage: "chevron.left").foregroundStyle(.tint)
+                }
+                if window.failed {
+                    Button(L10n.ui("加载失败，点此重试")) { window.refresh() }
+                } else if window.loading { ProgressView() }
+                else if !showPlaces && !showRoutes { Text(L10n.ui("此区域暂无地点或线路")) }
+            } else if wantsRegions && !regions.isEmpty {
+                regionSection
+            } else if scope == .regions && lookupFailed {
+                Button(L10n.ui("区域搜索暂不可用，点此重试")) { retry += 1 }
+            } else if !showPlaces && !showRoutes {
+                if (wantsRegions && lookingUp) || (scope != .regions && ((scope != .routes && places.loading) || (scope != .places && routes.loading))) {
                     ProgressView(L10n.ui("正在搜索…"))
                 } else {
                     ContentUnavailableView.search(text: term)
@@ -353,7 +405,7 @@ private struct HikingHomeSearchResults: View {
                             mapButton(HomeExploreGroup(place: place, routes: []))
                         }
                     }
-                    footer(places) { await loadPlaces(more: $0) }
+                    if !inRegion { footer(places) { await loadPlaces(more: $0) } }
                 }
             }
             if showRoutes {
@@ -366,11 +418,29 @@ private struct HikingHomeSearchResults: View {
                             mapButton(HomeExploreGroup(place: nil, routes: [route]))
                         }
                     }
-                    footer(routes) { await loadRoutes(more: $0) }
+                    if !inRegion { footer(routes) { await loadRoutes(more: $0) } }
                 }
+            }
+            if let window = session.regionWindow, !window.loading && !window.failed && window.cursor != nil {
+                Button(L10n.ui("加载更多")) { window.refresh() }
             }
         }
         .id(session.scope.rawValue + (session.area == nil ? "" : "-area"))
+        .task(id: retry) {
+            guard term.count >= 2 else { lookingUp = false; return }
+            lookupFailed = false
+            lookingUp = true
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                let matches = try await HomeRegion.find(term)
+                guard !Task.isCancelled else { return }
+                regions = matches
+            } catch {
+                guard !Task.isCancelled else { return }
+                lookupFailed = true
+            }
+            lookingUp = false
+        }
         .listSectionSpacing(.compact)
         .task(id: session.area == nil || places.error != nil ? nil : places.cursor) {
             if session.area != nil, places.cursor != nil, places.error == nil { await loadPlaces(more: true) }
@@ -393,6 +463,40 @@ private struct HikingHomeSearchResults: View {
             async let routeResults: Void = loadRoutes(more: false)
             _ = await (placeResults, routeResults)
             if !Task.isCancelled { initialLoadFinished = true }
+        }
+    }
+
+    private var regionSection: some View {
+        Section {
+            ForEach(regions.prefix(scope == .all ? 1 : regions.count)) { region in
+                Button { session.showRegion(region) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "map").font(.title3).foregroundStyle(HikingHomeColor.ink)
+                            .frame(width: 44, height: 44).background(HikingHomeColor.moss, in: Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(region.name).font(.body.weight(.semibold))
+                            Text(region.context).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "location").foregroundStyle(.secondary)
+                    }.contentShape(.rect).padding(.vertical, 3)
+                }.accessibilityIdentifier("home.region." + region.name)
+            }
+        } header: {
+            HStack {
+                Text(L10n.ui("区域"))
+                Spacer()
+                if scope == .all {
+                    Button { session.scope = .regions } label: {
+                        HStack(spacing: 4) {
+                            Text(L10n.ui("更多"))
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.foregroundStyle(.tint)
+                    }
+                } else {
+                    Text(L10n.ui("来自 Apple 地图")).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }.textCase(nil)
         }
     }
 

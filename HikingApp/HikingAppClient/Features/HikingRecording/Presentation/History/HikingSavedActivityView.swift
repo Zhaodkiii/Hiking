@@ -515,6 +515,12 @@ struct HikingSavedActivityView: View {
                               group: mark.title.contains("合影") || mark.title.localizedCaseInsensitiveContains("group photo"))
         }
         localPhotos = urls
+        if var ready = sync.prepared, ready.fixes.count == record.pointCount {
+            ready.markers = markers
+            ownTrack = ready
+            if expanded { story = makeStory() }
+            return
+        }
         let lines = segments, samples = mapSamples, id = sync.id, name = L10n.ui("我")
         let track = await Task.detached(priority: .userInitiated) { () -> CrewTrack? in
             var rows = [[Double]]()

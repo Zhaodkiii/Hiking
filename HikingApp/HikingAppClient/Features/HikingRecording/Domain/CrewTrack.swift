@@ -15,7 +15,7 @@ nonisolated struct CrewTrack: Sendable {
     let look: TrailLook
     let version: Int
     let finished: Bool
-    let markers: [CrewMarker]
+    var markers: [CrewMarker]
     let path: HikingReplayPath
     let fixes: [Fix]
     var start: Double { fixes[0].time }
@@ -30,7 +30,7 @@ nonisolated struct CrewTrack: Sendable {
         for row in rows where row.count == 5 && row.allSatisfy(\.isFinite) {
             let time = row[0]
             let point = CLLocationCoordinate2D(latitude: row[1], longitude: row[2])
-            guard CLLocationCoordinate2DIsValid(point), time > (stamps.last?.time ?? 0) else { continue }
+            guard CLLocationCoordinate2DIsValid(point), time >= 0, time > (stamps.last?.time ?? -1) else { continue }
             let delta = time - (stamps.last?.time ?? time)
             let d = lines.last?.last.map { PublicationPath.meters($0, point) } ?? 0
             if lines.isEmpty || segment != row[4] || delta > 150 || d > max(100, delta * 16) {
@@ -75,6 +75,7 @@ nonisolated struct CrewTimeline {
         let owner: UUID
         let marker: CrewMarker
         let at: Double
+        var symbol = "flag.fill"
         var hold: Double { marker.photos.isEmpty ? 0 : 2.4 }
     }
     let tracks: [CrewTrack]
@@ -119,6 +120,47 @@ nonisolated struct CrewTimeline {
             let at = (range.2 + min(range.1, marker.time) - range.0) / max(total, 0.001) * seconds
             if events.allSatisfy({ abs($0.at - at) >= 1.8 }) {
                 events.append(Beat(owner: person.id, marker: marker, at: at))
+            }
+        }
+        // Use sustained separation, not a single drifting GPS sample. Do not infer
+        // an arrival from a missing teammate or turn a stop into a fictional detour.
+        if events.count < 6, tracks.count > 1, total > 0 {
+            var separated = 0
+            var split = false
+            var paused = Set<UUID>()
+            for step in 1..<100 where events.count < 6 {
+                let offset = total * Double(step) / 100
+                guard let slice = merged.last(where: { $0.2 <= offset }) else { continue }
+                let time = slice.0 + (offset - slice.2)
+                let at = seconds * Double(step) / 100
+                let active = tracks.filter { $0.state(at: time).visible }
+                guard active.count > 1 else { separated = 0; continue }
+                let positions = active.map { $0.path.frame(at: $0.state(at: time).progress).coordinate }
+                let spread = positions.map { PublicationPath.meters(positions[0], $0) }.max() ?? 0
+                separated = spread > 120 ? separated + 1 : 0
+                let room = events.allSatisfy { abs($0.at - at) >= 2.1 }
+                func cue(_ i: Int, _ title: String, _ symbol: String) -> Beat {
+                    let mark = CrewMarker(title: title, time: time, lat: positions[i].latitude,
+                                          lon: positions[i].longitude, photos: [], group: false)
+                    return Beat(owner: active[i].id, marker: mark, at: at, symbol: symbol)
+                }
+                if !split && separated >= 4 {
+                    split = true
+                    if room { events.append(cue(0, L10n.ui("队伍拉开了距离"), "arrow.left.and.right")) }
+                } else if split && spread < 35 && active.count == tracks.count && room {
+                    events.append(cue(0, L10n.ui("又走到一起了！"), "person.2.fill"))
+                    split = false
+                } else if room && spread > 40 && active.contains(where: { $0.state(at: time).speed > 0.5 }) {
+                    for (i,person) in active.enumerated() where !paused.contains(person.id) {
+                        let before = person.state(at: time - 60)
+                        let here = person.state(at: time)
+                        if before.visible && time < person.end && (here.progress-before.progress)*person.path.length < 3 {
+                            events.append(cue(i, L10n.ui("驻足休息"), "pause.fill"))
+                            paused.insert(person.id)
+                            break
+                        }
+                    }
+                }
             }
         }
         beats = events.sorted { $0.at < $1.at }

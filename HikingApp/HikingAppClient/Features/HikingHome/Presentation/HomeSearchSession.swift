@@ -5,6 +5,7 @@ enum SearchScope: String, CaseIterable {
     case all = "全部"
     case places = "地点"
     case routes = "线路"
+    case regions = "区域"
 }
 
 /// A search has its own detent, results and viewport. Browsing state stays mounted underneath.
@@ -13,7 +14,22 @@ final class HomeSearchSession {
     var stop: HomePanelStop = .list
     var headerHeight: CGFloat = 122
     var previewHeight: CGFloat = 64
-    var collapsedHeight: CGFloat { headerHeight + (selected == nil ? 0 : previewHeight) }
+    var hasPreview: Bool { selected != nil || regionWindow != nil }
+    var collapsedHeight: CGFloat { headerHeight + (hasPreview ? previewHeight : 0) }
+    private(set) var regionWindow: HomeRegionWindow?
+
+    func showRegion(_ region: HomeRegion) {
+        focused = false
+        resetSelection()
+        regionWindow = HomeRegionWindow(region)
+        stop = .map
+    }
+
+    func returnToResults() {
+        regionWindow = nil
+        resetSelection()
+        stop = .list
+    }
     var focused = true
     var keyboardVisible = false
     var motion = HomeListMotion()
@@ -23,6 +39,7 @@ final class HomeSearchSession {
             places = DiscoveryResults()
             routes = DiscoveryResults()
             motion = HomeListMotion()
+            regionWindow = nil
             area = nil
             resetSelection()
         }
@@ -30,6 +47,8 @@ final class HomeSearchSession {
     var scope = SearchScope.all {
         didSet {
             if scope != oldValue {
+                if hasPreview { stop = .list }
+                regionWindow = nil
                 resetSelection()
                 motion = HomeListMotion()
             }
@@ -53,7 +72,8 @@ final class HomeSearchSession {
     }
 
     var visiblePlaces: [HikingDestination] {
-        guard scope != .routes else { return [] }
+        if let regionWindow { return regionWindow.places }
+        guard scope != .regions && scope != .routes else { return [] }
         guard let area else { return places.items }
         return places.items.filter { place in
             guard let center = place.center else { return false }
@@ -62,7 +82,8 @@ final class HomeSearchSession {
     }
 
     var visibleRoutes: [HikingPublishedRoute] {
-        guard scope != .places else { return [] }
+        if let regionWindow { return regionWindow.routes }
+        guard scope != .regions && scope != .places else { return [] }
         guard let area else { return routes.items }
         return routes.items.filter { route in
             if let matches = routeMatches[route.versionId] { return matches }
@@ -105,7 +126,7 @@ final class HomeSearchSession {
     func dismissPreview() {
         resetSelection()
         restoreOverview = true
-        stop = .preview
+        stop = regionWindow == nil ? .preview : .map
     }
 
     func resetSelection() {
@@ -117,6 +138,13 @@ final class HomeSearchSession {
 
     func setArea(_ rect: MKMapRect?) {
         motion = HomeListMotion()
+        if let regionWindow, let rect {
+            selected = nil
+            pendingArea = nil
+            regionWindow.refresh(in: rect)
+            stop = .map
+            return
+        }
         area = rect
         resetSelection()
         stop = .preview

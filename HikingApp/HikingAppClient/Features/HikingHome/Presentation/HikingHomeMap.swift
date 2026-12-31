@@ -95,7 +95,7 @@ struct HikingHomeMap: View {
                                     if let rect = visibleArea(controlsInset) { search.setArea(rect) }
                                 }
                             }
-                            if search.area != nil {
+                            if search.area != nil && search.regionWindow == nil {
                                 Button(L10n.ui("清除范围"), systemImage: "xmark.circle") { search.setArea(nil) }
                             }
                         }

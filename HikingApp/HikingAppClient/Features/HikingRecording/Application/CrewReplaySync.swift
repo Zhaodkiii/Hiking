@@ -71,6 +71,8 @@ nonisolated struct CrewPage: Decodable, Sendable {
     @ObservationIgnored private var cursor = 0.0
     @ObservationIgnored private var lastSuccess = Date.distantPast
     @ObservationIgnored private var warming = false
+    @ObservationIgnored private var preparing: Task<Void,Never>?
+    @ObservationIgnored private(set) var prepared: CrewTrack?
     var enabled: Bool { grant?.revoked == false && Date().timeIntervalSince1970 - (grant?.since ?? 0) < 604800 }
     var active: Bool { enabled && grant?.until == nil }
 
@@ -125,6 +127,15 @@ nonisolated struct CrewPage: Decodable, Sendable {
     func warmup() {
         guard enabled else { return }
         warming = true
+        preparing?.cancel()
+        prepared = nil
+        let name = L10n.ui("我")
+        if let look = grant?.look {
+            preparing = Task { [weak self, root, localID, id] in
+                let result = try? await Self.prepareMine(root, localID, id, name, look)
+                if !Task.isCancelled { self?.prepared = result }
+            }
+        }
         if lastSuccess.timeIntervalSinceNow < -15 {
             authorized = false
             peers = []
@@ -132,8 +143,31 @@ nonisolated struct CrewPage: Decodable, Sendable {
         fetch()
     }
 
+    // Independent read connection. The paused recording is never locked by the network.
+    @concurrent private static func prepareMine(_ root: URL, _ record: String, _ id: UUID,
+                                                _ name: String, _ look: TrailLook) async throws -> CrewTrack? {
+        var db: OpaquePointer?
+        defer { sqlite3_close_v2(db) }
+        guard sqlite3_open_v2(root.appending(path: "tracks.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        else { return nil }
+        var rows = [[Double]]()
+        try TrackSQL.query(db, """
+            SELECT CASE WHEN m.hike IS NULL THEN f.stamp ELSE m.raw_stamp END,
+                   f.lat, f.lon, CASE WHEN f.vacc BETWEEN 0 AND 15 THEN f.altitude ELSE -10000 END, f.segment
+            FROM fix f LEFT JOIN fix_measurement m ON m.hike=f.hike AND m.stamp=f.stamp
+            WHERE f.hike=? ORDER BY f.stamp
+            """, [.text(record)]) { stmt in
+            if rows.count.isMultiple(of: 512) { try Task.checkCancellation() }
+            rows.append((0...4).map { sqlite3_column_double(stmt,Int32($0)) })
+        }
+        return CrewTrack(item: .init(id: id, name: name, look: look, version: 1, finished: true,
+                                     points: rows, markers: []))
+    }
+
     func cancelWarmup() {
         guard warming else { return }
+        preparing?.cancel()
+        prepared = nil
         warming = false
         revision += 1
         reading?.cancel()
@@ -162,7 +196,13 @@ nonisolated struct CrewPage: Decodable, Sendable {
                 pending = page.items.count - result.count
                 lastSuccess = Date()
             } catch {
-                if token == revision, Date().timeIntervalSince(lastSuccess) > 15 { invalidate() }
+                // A failed permission refresh invalidates only remote data. The
+                // independent local warmup must still finish when offline.
+                if token == revision, Date().timeIntervalSince(lastSuccess) > 15 {
+                    peers = []
+                    pending = 0
+                    authorized = false
+                }
             }
         }
     }

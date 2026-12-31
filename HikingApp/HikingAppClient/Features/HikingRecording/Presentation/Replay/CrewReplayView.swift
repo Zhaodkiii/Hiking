@@ -53,7 +53,7 @@ struct CrewReplayView: View {
                                     .clipShape(.rect(cornerRadius: 14)).transition(.scale.combined(with: .opacity))
                             }
                             Label(owner.name + " · " + beat.marker.title,
-                                  systemImage: beat.hold > 0 ? "camera.fill" : "flag.fill")
+                                  systemImage: beat.hold > 0 ? "camera.fill" : beat.symbol)
                                 .lineLimit(1).font(.subheadline.bold())
                         }
                         .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19))

@@ -178,7 +178,7 @@ struct HikingHomeView: View {
             } else {
                 HikingHomeSearchHeader(
                     detent: $detent,
-                    searchTitle: area == nil ? L10n.ui("搜索地点或线路") : L10n.ui("当前地图范围"),
+                    searchTitle: area == nil ? L10n.ui("搜索地点、线路或区域") : L10n.ui("当前地图范围"),
                     search: beginSearch,
                     regionTitle: regionTitle,
                     distance: distance,

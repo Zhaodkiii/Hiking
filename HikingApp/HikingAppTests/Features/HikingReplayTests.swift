@@ -664,3 +664,38 @@ extension HikingReplayTests {
         XCTAssertTrue(canvas.visibleMapRect.contains(MKMapPoint(tracks[18].path.frame(at: 0.07).coordinate)))
     }
 }
+
+extension HikingReplayTests {
+    @MainActor func testCrewFingerDownPreparesOfflineAndCancellationKeepsDraft() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try HikingTrackStore(directory: root)
+        let hike = HikingTrackHeader(activity: "徒步")
+        try store.save(hike)
+        try store.execute("""
+            WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<50)
+            INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc)
+            SELECT ?,0,i+1700000000,32,119+i*0.00001,10,5,3 FROM seq
+            """, [.text(hike.id)])
+        let base = URL(string: "https://example.invalid")!
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base, keychainService: UUID().uuidString)
+        let backend = HikingOSSBackend(baseURL: base, accountID: 7, tokens: auth)
+        let key = "crew.v1.\(base.absoluteString).7.\(try XCTUnwrap(UUID(uuidString: hike.id)))"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let consent = CrewGrant(plan: UUID().uuidString, grant: UUID(), look: TrailLook(), since: Date().timeIntervalSince1970)
+        UserDefaults.standard.set(try JSONEncoder().encode(consent), forKey: key)
+        let sync = try XCTUnwrap(CrewReplaySync(id: hike.id, api: backend, root: root))
+        sync.warmup()
+        sync.cancelWarmup()
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertNil(sync.prepared)
+        XCTAssertTrue(sync.active)
+        sync.warmup()
+        for _ in 0..<50 where sync.prepared == nil { try await Task.sleep(for: .milliseconds(40)) }
+        XCTAssertEqual(sync.prepared?.fixes.count, 51)
+        XCTAssertTrue(sync.peers.isEmpty)
+        sync.cancelWarmup()
+        XCTAssertNil(sync.grant?.until)
+        XCTAssertEqual(try store.segments(for: hike.id).first?.count, 51)
+    }
+}

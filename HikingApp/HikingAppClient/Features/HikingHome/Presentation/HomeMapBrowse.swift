@@ -42,6 +42,14 @@ struct HomeMapBrowse {
 
     var markerGroups: [HomeExploreGroup] {
         guard let selected = search?.selected else {
+            if search?.regionWindow != nil {
+                // The tracks are already tappable. Do not cover a place with its own route badges.
+                let parents = Set(groups.compactMap { $0.place?.center == nil ? nil : $0.place?.id })
+                return groups.filter { group in
+                    guard let parent = group.routes.first?.destinationId else { return true }
+                    return !parents.contains(parent)
+                }
+            }
             guard !markers.isEmpty else { return groups }
             var ids = Set(groups.compactMap { $0.place?.id })
             return groups + markers.compactMap {
@@ -139,6 +147,7 @@ final class HomeMarkerView: MKAnnotationView {
     private var beforeSelection: MKMapRect?
     private var showingSelection = false
     private var searchPan = false
+    private var regionCamera: MKMapRect?
     private var expandedPlaceID: String?
 
     func update(_ map: MKMapView, input: HomeMapBrowse, animated: Bool) {
@@ -241,7 +250,19 @@ final class HomeMarkerView: MKAnnotationView {
         guard input.focus == nil else { return }
         render(map, input: input)
         if let search = input.search {
-            if searchPan {
+            // Some inertial pans arrive as animated changes. Compare settled viewports
+            // too, excluding automatic selection, restoration and layout callbacks.
+            var movedRegion = false
+            if search.regionWindow != nil, search.selected == nil, searchFrame == search.frameID {
+                let current = map.visibleMapRect
+                if let previous = regionCamera {
+                    let threshold = previous.width * 0.04
+                    movedRegion = abs(current.midX - previous.midX) > threshold ||
+                        abs(current.midY - previous.midY) > threshold || abs(current.width - previous.width) > threshold
+                }
+                regionCamera = current
+            }
+            if searchPan || movedRegion {
                 searchPan = false
                 searchFrame = search.frameID
                 search.pendingArea = { [weak map] bottom in
@@ -303,6 +324,7 @@ final class HomeMarkerView: MKAnnotationView {
 
     private func updateSearch(_ search: HomeSearchSession, on map: MKMapView, input: HomeMapBrowse, animated: Bool) {
         guard map.bounds.width > 0, map.bounds.height > 0 else { return }
+        if search.regionWindow == nil || search.selected != nil { regionCamera = nil }
         if search.selected != nil, !showingSelection, searchFrame != nil {
             beforeSelection = map.visibleMapRect
         } else if search.selected == nil, let saved = beforeSelection {
@@ -314,6 +336,15 @@ final class HomeMarkerView: MKAnnotationView {
         }
         showingSelection = search.selected != nil
         render(map, input: input)
+        if let window = search.regionWindow, search.selected == nil {
+            guard search.stop != .list, !search.keyboardVisible, !searchPan, searchFrame != search.frameID else { return }
+            searchFrame = search.frameID
+            let bottom = min(map.bounds.height * 0.65, input.bottom + map.safeAreaInsets.bottom + 12)
+            let padding = UIEdgeInsets(top: map.safeAreaInsets.top + 20, left: 12, bottom: bottom, right: 12)
+            regionCamera = map.mapRectThatFits(window.rect, edgePadding: padding)
+            map.setVisibleMapRect(window.rect, edgePadding: padding, animated: animated)
+            return
+        }
         guard search.stop != .list, !search.keyboardVisible, !searchPan,
               searchFrame != search.frameID,
               search.ready || search.selected != nil,
