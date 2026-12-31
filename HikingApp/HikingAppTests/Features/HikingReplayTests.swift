@@ -467,9 +467,7 @@ nonisolated final class HikingReplayTests: XCTestCase {
     @MainActor private func checkRoute(_ file: URL) async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let slot = HikingDebugImport(root: root)
-        try await slot.replace(with: file)
-        let session = try XCTUnwrap(slot.session)
+        let session = try await HikingHistoryImportReplayTests.importTrack(file, in: root)
         let record = try XCTUnwrap(session.records.first)
         var samples = try session.store?.mapSamples(for: record.id) ?? []
         if file.lastPathComponent.hasPrefix("Pace-") {
@@ -599,7 +597,10 @@ extension HikingReplayTests {
                 let lat = 22.407 + 0.009 * phase
                 var lon = 114.36 + 0.001 * sin(phase * 8)
                 if n == 3 { lon -= 0.001 * max(0,sin(phase * 5)) }
-                points.append([1000 + Double(i)*8,lat,lon,60+phase*140,0])
+                // Distinct profiles make accidental switches to a teammate visible in the captures.
+                let hill = 115 * pow(sin(phase * .pi), 2) + 5 * sin(phase * 32)
+                let altitude = n == 0 ? 60 + hill : 60 + phase * 140
+                points.append([1000 + Double(i)*8,lat,lon,altitude,0])
             }
             let row = points[50]
             let marker = CrewMarker(title: "山海之间", time: row[0], lat: row[1], lon: row[2], photos: [photo], group: false)
@@ -697,5 +698,30 @@ extension HikingReplayTests {
         sync.cancelWarmup()
         XCTAssertNil(sync.grant?.until)
         XCTAssertEqual(try store.segments(for: hike.id).first?.count, 51)
+    }
+}
+
+extension HikingReplayTests {
+    @MainActor func testCrewOwnerSetsTimeCameraAndElevation() throws {
+        func track(_ name: String, _ lon: Double, _ start: Double, _ end: Double) throws -> CrewTrack {
+            let points = [[start, 22, lon, 100, 0], [end, 22, lon + 0.001, 200, 0]]
+            return try XCTUnwrap(CrewTrack(item: .init(id: UUID(), name: name, look: TrailLook(),
+                version: 1, finished: true, points: points, markers: [])))
+        }
+        let owner = try track("我", 114, 100, 160)
+        let other = try track("队友", 114.1, 70, 190)
+        let story = CrewTimeline(tracks: [owner, other])
+        XCTAssertEqual(story.frame(0).time, owner.start)
+        XCTAssertEqual(story.frame(story.arrival).time, owner.end)
+        let progress = owner.state(at: story.frame(story.walk/2).time).progress
+        XCTAssertEqual(try XCTUnwrap(owner.path.frame(at: progress).altitude), 150, accuracy: 0.01)
+        let canvas = CrewCanvas(story)
+        canvas.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        canvas.layoutIfNeeded()
+        for time in [0.0, story.walk/2, story.duration] {
+            canvas.render(time, focus: nil)
+            XCTAssertTrue(canvas.visibleMapRect.contains(MKMapPoint(owner.path.frame(at: progress).coordinate)))
+            XCTAssertFalse(canvas.visibleMapRect.contains(MKMapPoint(other.path.frame(at: progress).coordinate)))
+        }
     }
 }

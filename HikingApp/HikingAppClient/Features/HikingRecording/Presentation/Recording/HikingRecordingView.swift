@@ -1,7 +1,4 @@
 import SwiftUI
-#if DEBUG
-import UniformTypeIdentifiers
-#endif
 import CoreLocation
 import MapKit
 
@@ -9,7 +6,7 @@ extension HikingRecordingSession {
     func startOrResumeFromButton() {
         guard phase != .recording else { return }
         // Read Core Location again on each tap, including after a Settings change.
-        guard recordingPermissions.step == .ready || (phase == .paused && usingTestTrack) else {
+        guard recordingPermissions.step == .ready else {
             liveInteraction.present(.locationAccess(startRecording: true))
             return
         }
@@ -175,7 +172,7 @@ struct HikingRecordingView: View {
     @State private var windowBottomInset: CGFloat = 0
     @State private var requestedRecoveryLocation = false
     private var previewingRecovery: Bool {
-        session.usingTestTrack || (session.restoredOnLaunch && session.phase == .paused && !requestedRecoveryLocation)
+        session.restoredOnLaunch && session.phase == .paused && !requestedRecoveryLocation
     }
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     @State private var detent = middle
@@ -183,10 +180,6 @@ struct HikingRecordingView: View {
     @State private var drawerOpen = false
     @State private var recordingVisible = false
     @State private var mapPhoto: ChatPreviewSelection?
-    #if DEBUG
-    @State private var pickingTestHike = false
-    @Environment(\.appFeedback) private var feedback
-    #endif
     @State private var closing = false
     @State private var startAfterPermissionsDismiss = false
     @State private var confirmClosePhoto = false
@@ -199,7 +192,7 @@ struct HikingRecordingView: View {
     @State private var overviewID = 0
     @State private var overviewAfterDismiss = false
     @State private var drawerDetentAfterSheet: PresentationDetent?
-    private var recordingOnMap: Bool { !session.usingTestTrack && session.phase == .recording && (!drawerOpen || detent != .large) }
+    private var recordingOnMap: Bool { session.phase == .recording && (!drawerOpen || detent != .large) }
     private var editingLiveMessage: Bool { live.room != nil && (live.inputOpen || live.composing) }
     private var liveCoversDrawer: Bool {
         // Keep the presenting sheet (and its detent) alive for the entire chat transition.
@@ -345,8 +338,8 @@ struct HikingRecordingView: View {
                              offRoutePoint: previewID == nil ? session.offRouteProjection : nil, routePanelOpen: routesPresented,
                              editingComment: editingLiveMessage,
                              deferMapUpdates: live.openingChat || live.showingChat,
-                             onCapture: session.canResume && !session.usingTestTrack ? { presentWaypoint(.camera) } : nil,
-                             onMark: session.canResume && !session.usingTestTrack ? { presentWaypoint(.conditions) } : nil,
+                             onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
+                             onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
                              onWaypointSelect: { waypoint in
                                  live.present(.waypoint(waypoint))
                              },
@@ -374,8 +367,7 @@ struct HikingRecordingView: View {
                                  session.requestMapLocation()
                              }, onClose: close)
             #if DEBUG
-            .environment(\.debugHikePicker, $pickingTestHike)
-            .id(session.debugRecord?.id)
+            .environment(\.debugTrailSession, session)
             #endif
             .environment(\.recordingPhotoPreview, $mapPhoto)
             .task(id: recordingOnMap && live.canPreviewInvite) {
@@ -460,19 +452,6 @@ struct HikingRecordingView: View {
     private func presentations<Content: View>(_ content: Content, host: RecordingSheetPresentation.Host) -> some View {
         let active = drawerOpen == (host == .drawer)
         return content
-        #if DEBUG
-        // The interactive map is behind the drawer, so present from the current topmost host.
-        .fileImporter(isPresented: active ? $pickingTestHike : .constant(false),
-                      allowedContentTypes: ["gpx", "kml", "kmz"].compactMap { UTType(filenameExtension: $0) }) { result in
-            Task {
-                do {
-                    try await HikingDebugImport.shared.replace(with: result.get(), recording: session)
-                    updateDrawerDetent(Self.low)
-                } catch CocoaError.userCancelled { }
-                catch { feedback.error(error.localizedDescription, title: L10n.ui("测试行程导入失败"), source: "recording.debug") }
-            }
-        }
-        #endif
         .fullScreenCover(item: sheetBinding(for: host, fullScreen: true), onDismiss: { sheetDismissed(from: host) }) { item in
             sheetContent(item)
         }
@@ -849,15 +828,13 @@ struct HikingRecordingView: View {
         } else {
             HStack(spacing: 8) {
                 Menu {
-                    if session.phase == .recording && !session.usingTestTrack {
+                    if session.phase == .recording {
                         Button(L10n.ui("选择同行计划"), systemImage: "person.2") {
                             live.present(.team(live.activeTeam ? .details : .join))
                         }
                     }
-                    if !session.usingTestTrack {
-                        Button(L10n.ui("拍摄沿途照片"), systemImage: "camera") { presentWaypoint(.camera) }
-                        Button(L10n.ui("标记地点与路况"), systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
-                    }
+                    Button(L10n.ui("拍摄沿途照片"), systemImage: "camera") { presentWaypoint(.camera) }
+                    Button(L10n.ui("标记地点与路况"), systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
                     if !session.waypoints.isEmpty {
                         Button(L10n.ui("沿途标记（{1}）", "\(session.waypoints.count)"), systemImage: "list.bullet") { live.present(.allWaypoints) }
                     }
@@ -1012,10 +989,9 @@ struct HikingRecordingView: View {
 
     private func saveHike() {
         guard live.sheet == nil, session.canResume, session.phase == .paused else { return }
-        let shouldPublish = !session.usingTestTrack
         if let record = session.finish() {
             finishIssue = nil
-            if shouldPublish, record.pointCount > 1, let api = destinationAPI, let account = api.accountID,
+            if record.pointCount > 1, let api = destinationAPI, let account = api.accountID,
                let cloud = photoCloud, account == cloud.publicationOwner {
                 do {
                     let place = try session.store?.destination(for: record.id)

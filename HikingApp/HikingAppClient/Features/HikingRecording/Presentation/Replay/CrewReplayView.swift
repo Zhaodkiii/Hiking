@@ -17,26 +17,27 @@ struct CrewReplayView: View {
     var body: some View {
         let frame = story.frame(elapsed)
         let selected = story.tracks.first { $0.id == focus }
-        let mine = selected ?? story.tracks[0]
+        // Camera focus never changes the recording owner's metrics.
+        let mine = story.tracks.first { $0.id == sync.id } ?? story.tracks[0]
         let status = mine.state(at: frame.time)
         let finale = elapsed >= story.arrival
         CrewReplayMap(timeline: story, elapsed: elapsed, focus: focus) { id in
-            focus = focus == id ? nil : id
+            focus = focus == id || id == mine.id ? nil : id
         }
         .overlay {
             if !done {
                 VStack(spacing: 12) {
                     HStack {
                         Menu {
-                            Button(L10n.ui("全队")) { focus = nil }
-                            ForEach(story.tracks, id: \.id) { track in
+                            Button(L10n.ui("我")) { focus = nil }
+                            ForEach(story.tracks.filter { $0.id != mine.id }, id: \.id) { track in
                                 Button(track.name) { focus = track.id }
                             }
                         } label: {
                             Label(selected?.name ?? L10n.ui("{1} 人同行", String(story.tracks.count)),
                                   systemImage: "person.2.fill").lineLimit(1)
                         }
-                        if focus != nil { Button(L10n.ui("全队")) { focus = nil } }
+                        if focus != nil { Button(L10n.ui("我")) { focus = nil } }
                         Spacer()
                         Button { sound.toggle() } label: {
                             Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill")
@@ -69,16 +70,8 @@ struct CrewReplayView: View {
                         Text(story.tracks.map(\.name).joined(separator: "  ·  "))
                             .lineLimit(2).font(.headline).padding().background(.regularMaterial,in: Capsule())
                     } else {
-                        HStack {
-                            Text(mine.name).lineLimit(1)
-                            Text(String(format: "%.2f km", mine.path.length * status.progress / 1000))
-                            Spacer()
-                            if status.visible {
-                                Text(String(format: "%.1f km/h", status.speed * 3.6))
-                            } else { Text(L10n.ui("暂无定位")) }
-                        }
-                        .font(.headline.monospacedDigit()).padding(16)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                        ReplayElevationBar(path: mine.path, distanceMeters: mine.path.length, progress: status.progress)
+                            .accessibilityIdentifier("crew.elevation")
                     }
                 }
                 .padding(.horizontal, 14).padding(.top, max(12, safe.top+6)).padding(.bottom, max(32,safe.bottom+12))

@@ -2,6 +2,18 @@ import MapKit
 import PhotosUI
 import SwiftUI
 
+extension TrailTeamSession.RouteUpdate {
+    func present(using feedback: AppFeedback) {
+        switch self {
+        case .recommended: feedback.success(L10n.ui("已推荐给队友"), source: "chat.team")
+        case .replaced: feedback.success(L10n.ui("队伍线路已更新"), source: "chat.team")
+        case .cleared: feedback.success(L10n.ui("已取消推荐"), source: "chat.team")
+        case .external: feedback.info(L10n.ui("队伍推荐线路已变更，已显示最新线路。"), source: "chat.team")
+        case .externalClear: feedback.info(L10n.ui("队伍已取消线路推荐。"), source: "chat.team")
+        }
+    }
+}
+
 struct TeamRouteView: View {
     let session: TrailTeamSession
     let value: PlanLiveSnapshot
@@ -9,6 +21,7 @@ struct TeamRouteView: View {
     let follow: (String) async throws -> Void
     let close: () -> Void
 
+    @Environment(\.appFeedback) private var feedback
     @Environment(ChatRuntime.self) private var runtime
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var choice: TrailTeamRoute?
@@ -48,14 +61,14 @@ struct TeamRouteView: View {
         .disabled(busy)
         .interactiveDismissDisabled(busy)
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
-        .onChange(of: value.routeVersion) {
-            if !busy {
-                choice = nil
-                pickedPreview = nil
-                attachments = []
-                picking = false
-                problem = L10n.ui("队伍线路已更新，请查看最新版。")
-            }
+        .onChange(of: value.routeRevision) {
+            guard let update = session.externalUpdate(for: value) else { return }
+            choice = nil
+            pickedPreview = nil
+            attachments = []
+            picking = false
+            removing = false
+            update.present(using: feedback)
         }
         .teamProblem($problem)
     }
@@ -182,21 +195,19 @@ struct TeamRouteView: View {
 
     private func change(_ action: String, id: String? = nil, privateSource: HikingPublishedRoute? = nil) {
         guard !busy else { return }
-        guard session.team?.id == value.id, session.team?.routeVersion == value.routeVersion else {
-            problem = L10n.ui("队伍或推荐线路已变更，请重新进入队伍线路。")
-            return
-        }
         busy = true
         Task {
             defer { busy = false }
             do {
-                guard session.team?.id == value.id, session.team?.routeVersion == value.routeVersion else {
-                    throw ChatFailure.stale
-                }
+                guard session.team?.id == value.id else { throw ChatFailure.stale }
+                guard session.team?.routeRevision == value.routeRevision else { return }
                 if action == "follow", let id { try await follow(id) }
                 else if let privateSource {
                     try await session.act(action, privateRoute: TeamRouteUpload(privateSource, photos: attachments))
                 } else { try await session.act(action, routeVersionId: id) }
+                if action == "publish" || action == "clear" {
+                    session.localUpdate(since: value)?.present(using: feedback)
+                }
                 close()
             } catch { problem = error.localizedDescription }
         }

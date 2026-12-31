@@ -13,9 +13,6 @@ struct HikingHistoryView: View {
                 HistoryList(session: session, onOpenRecording: onOpenRecording)
             }
         }
-        #if DEBUG
-        .modifier(DebugHikeControls(recording: session))
-        #endif
         .navigationTitle(L10n.ui("本地徒步记录"))
         .toolbar {
             NavigationLink {
@@ -47,14 +44,6 @@ private struct HistoryList: View {
     var enabled = false
     @State private var proposedDeletion: HikingSavedRecord?
     @State private var audit: HikingSavedRecord?
-
-    private var hasTestRecord: Bool {
-        #if DEBUG
-        !session.usingTestTrack && HikingDebugImport.shared.session?.records.first != nil
-        #else
-        false
-        #endif
-    }
 
     private func status(_ record: HikingSavedRecord) -> String {
         guard let states else { return L10n.ui("同步状态暂不可用") }
@@ -88,7 +77,7 @@ private struct HistoryList: View {
             }
         }
         .overlay {
-            if session.records.isEmpty && !hasTestRecord {
+            if session.records.isEmpty {
                 ContentUnavailableView(L10n.ui("暂无徒步记录"), systemImage: "figure.hiking",
                                        description: Text(L10n.ui("结束活动后，记录会保存在这台设备上。")))
             }
@@ -169,45 +158,3 @@ struct HikingActivityDeletion: ViewModifier {
         }
     }
 }
-
-#if DEBUG
-private struct DebugHikeControls: ViewModifier {
-    @ObservedObject var recording: HikingRecordingSession
-    @State private var showing = false
-
-    func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !recording.usingTestTrack, let record = HikingDebugImport.shared.session?.records.first {
-                    Button { showing = true } label: {
-                        HStack {
-                            Label(L10n.ui("测试记录"), systemImage: "hammer")
-                            Spacer()
-                            Text(String(format: "%.2f km", record.distanceMeters / 1000))
-                            Text(Duration.seconds(record.seconds).formatted(.time(pattern: .hourMinuteSecond)))
-                            Image(systemName: "chevron.right")
-                        }.font(.subheadline).padding().background(.bar)
-                    }
-                }
-            }
-            .navigationDestination(isPresented: $showing) {
-                DebugHikeDetail { showing = false }
-            }
-    }
-}
-
-struct DebugHikeDetail: View {
-    let close: () -> Void
-    var autoReplay = false
-    var slot: HikingDebugImport = .shared
-
-    var body: some View {
-        if let session = slot.session, let record = session.records.first {
-            HikingSavedActivityView(session: session, record: record, onOpenRecording: close,
-                                    onDeleted: { close(); try? slot.clear() }, localPreview: true, autoReplay: autoReplay)
-                .environment(\.hikingActivityCloudSync, nil)
-                .environment(\.destinationAPI, nil)
-        }
-    }
-}
-#endif

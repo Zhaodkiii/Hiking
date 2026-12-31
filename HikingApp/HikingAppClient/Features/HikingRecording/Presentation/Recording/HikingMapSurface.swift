@@ -4,13 +4,13 @@ import Combine
 
 #if DEBUG
 extension EnvironmentValues {
-    @Entry var debugHikePicker: Binding<Bool> = .constant(false)
+    @Entry var debugTrailSession: HikingRecordingSession? = nil
 }
 #endif
 
 struct HikingMapSurface: View {
     #if DEBUG
-    @Environment(\.debugHikePicker) private var debugPicker
+    @Environment(\.debugTrailSession) private var debugSession
     #endif
     let isActive: Bool
     let isPaused: Bool
@@ -175,7 +175,10 @@ struct HikingMapSurface: View {
                                 .accessibilityIdentifier("recording.close")
                             #if DEBUG
                             if isActive && !isPaused && !editingComment {
-                                DebugMapImportButton(picking: debugPicker)
+                                if let debugSession, let team = debugSession.liveInteraction.team.team,
+                                   team.isLeader, team.routeVersionId != nil {
+                                    DebugTrailMenu(session: debugSession)
+                                }
                             }
                             #endif
                             Spacer(minLength: 0)
@@ -1274,35 +1277,6 @@ private struct TrailMapView: HikingMapContent {
 
     }
 }
-
-#if DEBUG
-private struct DebugMapImportButton: View {
-    @Binding var picking: Bool
-
-    var body: some View {
-        let busy = HikingDebugImport.shared.busy
-        Button { picking = true } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    icon(busy)
-                    Text(busy ? L10n.ui("导入中") : L10n.ui("导入")).font(.subheadline.weight(.medium))
-                }.fixedSize().padding(.horizontal, 12)
-                icon(busy).frame(width: 44)
-            }
-            .frame(height: 44)
-            .glassEffect(.regular.interactive(), in: .capsule)
-        }
-        .disabled(busy)
-        .accessibilityLabel(busy ? L10n.ui("正在导入测试行程") : L10n.ui("导入测试行程"))
-        .accessibilityHint(L10n.ui("用文件替换本次记录的轨迹和标记"))
-        .accessibilityIdentifier("recording.debugImport")
-    }
-
-    @ViewBuilder private func icon(_ busy: Bool) -> some View {
-        if busy { ProgressView() } else { Image(systemName: "square.and.arrow.down") }
-    }
-}
-#endif
 
 private extension UIColor {
     static let routeForest = UIColor(red: 0.01, green: 0.39, blue: 0.23, alpha: 1)

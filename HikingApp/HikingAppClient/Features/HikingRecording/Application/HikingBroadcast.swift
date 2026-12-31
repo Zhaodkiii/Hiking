@@ -80,7 +80,7 @@ final class HikingBroadcast {
 
     func restoreTeamSharing(_ recording: HikingRecordingSession) {
         guard recording.liveInteraction.team.sharing, let plan = recording.liveInteraction.team.team?.id,
-              let key = preferenceKey(recording), !recording.usingTestTrack,
+              let key = preferenceKey(recording),
               UserDefaults.standard.stringArray(forKey: key)?.contains(plan) != true else { return }
         do { try setTeamSharing(true, recording: recording) }
         catch {

@@ -50,8 +50,8 @@ final class CrewCanvas: MKMapView {
         let config = MKStandardMapConfiguration(elevationStyle: .flat)
         config.pointOfInterestFilter = .excludingAll
         preferredConfiguration = config
+        full = players.first?.ink.extent ?? .null
         for player in players {
-            full = full.union(player.ink.extent)
             addSubview(player.ink)
         }
         marks.isUserInteractionEnabled = false
@@ -89,16 +89,17 @@ final class CrewCanvas: MKMapView {
         previous = elapsed
         let frame = timeline.frame(elapsed)
         let ending = elapsed >= timeline.arrival
+        let focus = ending ? players.first?.track.id : (focus ?? players.first?.track.id)
         var box = MKMapRect.null
         for p in players {
             p.state = p.track.state(at: frame.time)
             let current = p.track.path.frame(at: p.state.progress)
             p.point = MKMapPoint(current.coordinate)
             p.ink.advance(current)
-            p.ink.alpha = focus == nil || focus == p.track.id || ending ? 1 : 0.32
+            p.ink.alpha = focus == p.track.id ? 1 : 0.32
             p.tag.isHidden = true
             p.actor?.isHidden = true
-            if p.state.visible && (focus == nil || focus == p.track.id) {
+            if p.state.visible && focus == p.track.id {
                 box = box.union(MKMapRect(origin: p.point, size: .init(width: 1, height: 1)))
                 let next = p.track.state(at: frame.time + min(30, timeline.span * 0.012))
                 if next.visible {
@@ -107,7 +108,11 @@ final class CrewCanvas: MKMapView {
                 }
             }
         }
-        let goal = fitted(ending || box.isNull || elapsed < 0.42 ? full : box)
+        // Keep the last framing through a GPS gap instead of jumping out to the overview.
+        let goal: MKMapRect
+        if ending || elapsed < 0.42 { goal = fitted(full) }
+        else if box.isNull { goal = target ?? fitted(full) }
+        else { goal = fitted(box) }
         let last = target ?? goal
         let k = lastSize != bounds.size ? 1 : 1 - exp(-dt / (ending ? 0.34 : 0.20))
         let width = last.width + (goal.width - last.width) * k

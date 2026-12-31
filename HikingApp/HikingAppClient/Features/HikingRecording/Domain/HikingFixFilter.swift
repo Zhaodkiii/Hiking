@@ -547,3 +547,18 @@ nonisolated enum HikingTrackCleanup {
         return result
     }
 }
+
+#if DEBUG
+extension HikingFixFilter {
+    // Accelerated fixes intentionally exceed the normal GPS speed and drift limits.
+    mutating func playback(_ points: [CLLocation], breaks: Set<Int>, header: inout HikingTrackHeader) -> Batch {
+        var batch = Batch()
+        if previous == nil { batch.reasons[header.segment] = firstReason }
+        for (index, point) in points.enumerated() {
+            if breaks.contains(index) { openSegment(point, header: &header, batch: &batch) }
+            else { accept(point, header: &header, batch: &batch) }
+        }
+        return batch
+    }
+}
+#endif

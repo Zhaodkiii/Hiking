@@ -396,21 +396,33 @@ struct HikingReplayView: View {
             .padding(.horizontal, 18).frame(minHeight: 48)
             .background(.regularMaterial, in: Capsule())
             Spacer()
-            HStack(spacing: 16) {
-                Text(String(format: "%.2f km", record.distanceMeters * progress / 1000))
-                    .font(.system(size: 25, weight: .bold, design: .rounded)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
-                if path.profile.count > 1 {
-                    elevation(progress).frame(height: 34)
-                } else {
-                    ProgressView(value: progress).tint(green)
-                }
-            }
-            .padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+            ReplayElevationBar(path: path, distanceMeters: record.distanceMeters, progress: progress)
         }
         .padding(.horizontal, 14)
         .padding(.top, max(12, safeInsets.top + 6))
         .padding(.bottom, max(32, safeInsets.bottom + 12))
+    }
+
+}
+
+struct ReplayElevationBar: View {
+    let path: HikingReplayPath
+    let distanceMeters: Double
+    let progress: Double
+    private let green = Color(red: 0.01, green: 0.32, blue: 0.22)
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(String(format: "%.2f km", distanceMeters * progress / 1000))
+                .font(.system(size: 25, weight: .bold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
+            if path.profile.count > 1 {
+                elevation(progress).frame(height: 34)
+            } else {
+                ProgressView(value: progress).tint(green)
+            }
+        }
+        .padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func elevation(_ progress: Double) -> some View {

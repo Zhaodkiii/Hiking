@@ -54,6 +54,9 @@ final class TrailTeamSession {
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var binding = UUID()
     @ObservationIgnored private var revision = UUID()
+    @ObservationIgnored private var routeWrite: UUID?
+    @ObservationIgnored private var localRouteRevision: Int?
+
     @ObservationIgnored private var display = UUID()
     @ObservationIgnored private var shareID = UUID()
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
@@ -65,6 +68,23 @@ final class TrailTeamSession {
     // Per-team correlation IDs keep a late completion from ending another recording.
     @ObservationIgnored private var activities: [String: (id: String, start: Task<Void, Never>)] = [:]
     @ObservationIgnored private var withdrawals: [String: Task<Void, Never>] = [:]
+
+    enum RouteUpdate: Equatable {
+        case recommended, replaced, cleared, external, externalClear
+    }
+
+    func localUpdate(since previous: PlanLiveSnapshot) -> RouteUpdate? {
+        guard let team, team.id == previous.id, team.routeRevision > previous.routeRevision,
+              localRouteRevision == team.routeRevision else { return nil }
+        if team.routeVersionId == nil { return .cleared }
+        return previous.routeVersionId == nil ? .recommended : .replaced
+    }
+
+    func externalUpdate(for value: PlanLiveSnapshot) -> RouteUpdate? {
+        guard team?.id == value.id, team?.routeRevision == value.routeRevision,
+              localRouteRevision != value.routeRevision else { return nil }
+        return value.routeVersionId == nil ? .externalClear : .external
+    }
 
     func bind(_ runtime: ChatRuntime, recording: Bool? = nil) {
         let mode = recording ?? self.recording
@@ -105,8 +125,10 @@ final class TrailTeamSession {
             stopSharing()
             positions = []
             expiredMemberIDs = []
+            localRouteRevision = nil
         }
         revision = UUID()
+        routeWrite = nil
         team = info
         resumeActivity(info)
         offline = false
@@ -219,6 +241,8 @@ final class TrailTeamSession {
         stopSharing()
         binding = UUID()
         revision = UUID()
+        routeWrite = nil
+        localRouteRevision = nil
         snapshotTask?.cancel()
         snapshotTask = nil
         items = []
@@ -302,7 +326,7 @@ final class TrailTeamSession {
         }
         if action == "adopt" {
             guard let routeVersionId, routeVersionId == current.routeVersionId else {
-                throw TeamError(L10n.ui("队伍线路已更新，请查看最新版。"))
+                throw TeamError(L10n.ui("所选线路已变更，请重新确认后跟随。"))
             }
         }
         let command = TrailTeamAction(action: action, targetId: targetId,
@@ -315,6 +339,9 @@ final class TrailTeamSession {
 
     private func change<B: Encodable>(_ current: PlanLiveSnapshot, action: String, command: B) async throws {
         let key = UUID()
+        let writesRoute = action == "publish" || action == "clear"
+        if writesRoute { routeWrite = key }
+        defer { if routeWrite == key { routeWrite = nil } }
         revision = key
         let updated: PlanLiveSnapshot = try await request(action: action) {
             try await api.post("plan-live/\(current.id)/", body: command)
@@ -326,6 +353,11 @@ final class TrailTeamSession {
         revision = UUID()
         if ["leave", "end"].contains(action) || updated.lifecycle != "active" { close(onlyCurrent: true); return }
         guard updated.id == current.id, updated.roomId == current.roomId else { throw ChatFailure.stale }
+        // SwiftUI can observe the change after the sheet has started dismissing.
+        // Identify our write by its acknowledged revision, independent of view timing.
+        if writesRoute, updated.routeRevision > current.routeRevision {
+            localRouteRevision = updated.routeRevision
+        }
         apply(updated)
         if let i = items.firstIndex(where: { $0.id == updated.id }), let team { items[i] = team }
         nextPoll = .distantPast
@@ -393,7 +425,8 @@ final class TrailTeamSession {
             notice = L10n.ui("队内共享已到期。")
         }
         sendLocation()
-        guard snapshotTask == nil, Date() >= nextPoll else { return }
+        // A read started after the POST could otherwise deliver its result first.
+        guard routeWrite == nil, snapshotTask == nil, Date() >= nextPoll else { return }
         nextPoll = Date().addingTimeInterval(recording ? 60 : 8)
         snapshotTask = Task { [weak self] in
             await self?.poll(current)
@@ -412,6 +445,7 @@ final class TrailTeamSession {
     }
 
     private func poll(_ current: PlanLiveSnapshot) async {
+        guard routeWrite == nil, team?.id == current.id else { return }
         let token = revision
         let screen = display
         do {
@@ -531,14 +565,24 @@ final class TrailTeamSession {
     }
 
     private func sendLocation() {
-        guard let current = team, let lease, let client = runtime?.api, upload == nil,
-              let sample = locationService.takeSample(for: lease) else { return }
+        guard let current = team, let lease, let client = runtime?.api, upload == nil else { return }
+        #if DEBUG
+        let walk = recorder?.debugPlayback
+        if let walk, recorder?.canPlayTeamTrail == true,
+           walk.progress == 1 || Date().timeIntervalSince(lastAccepted ?? .distantPast) >= 4 {
+            locationService.beginUploads()
+        }
+        #endif
+        guard let sample = locationService.takeSample(for: lease) else { return }
         let token = shareID
         sequence += 1
-        let body = ChatTeamUpdateBody(generation: lease.generation, seq: String(sequence),
+        var body = ChatTeamUpdateBody(generation: lease.generation, seq: String(sequence),
             sampledAt: sample.timestamp.ISO8601Format(), memberRevision: current.memberRevision,
             point: ChatPoint(lon: sample.coordinate.longitude, lat: sample.coordinate.latitude),
             accuracyM: sample.horizontalAccuracy)
+        #if DEBUG
+        if recorder?.canPlayTeamTrail == true { body.progress = walk?.progress }
+        #endif
         upload = Task { [weak self] in
             guard let self, shareID == token, !Task.isCancelled else { return }
             defer { if token == shareID { upload = nil } }

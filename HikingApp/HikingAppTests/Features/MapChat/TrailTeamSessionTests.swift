@@ -670,3 +670,142 @@ extension TrailTeamSessionTests {
         XCTAssertThrowsError(try TeamRouteUpload(route))
     }
 }
+
+extension TrailTeamSessionTests {
+    @MainActor private final class RouteFeedback: NotificationClient {
+        var events: [NotificationIntent] = []
+        func publish(_ intent: NotificationIntent) { events.append(intent) }
+    }
+
+    private func routeSnapshot(_ revision: Int, clear: Bool = false) throws -> Data {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: info) as? [String: Any])
+        json["route_revision"] = revision
+        json["route_version_id"] = clear ? nil : "v\(revision)"
+        json["route_title"] = clear ? nil : "线路 \(revision)"
+        json["route_id"] = nil
+        return try JSONSerialization.data(withJSONObject: json)
+    }
+
+    @MainActor func testLocalRouteNoticesSurviveDelayedViewUpdatesAndRefresh() async throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = """
+        {"id":"local","version_id":"local","version_no":1,"team_only":true,"title":"环线","distance_m":950,
+         "coverage":"complete","difficulty":"","geometry":{"type":"MultiLineString","coordinates":[[[117,31],[117.01,31]]]}}
+        """
+        let upload = try TeamRouteUpload(decoder.decode(HikingPublishedRoute.self, from: Data(json.utf8)))
+        var revision = 0
+        let client = try runtime { method, _, _, body, _ in
+            if method == "POST" {
+                let command = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
+                if ["publish", "clear"].contains(command["action"] as? String ?? "") {
+                    XCTAssertEqual(command["route_revision"] as? Int, revision)
+                    revision += 1
+                }
+            }
+            return try self.routeSnapshot(revision, clear: revision == 0 || revision == 3)
+        }
+        defer { client.stop(logout: true) }
+        let model = TrailTeamSession()
+        model.bind(client, recording: false)
+        model.enter(try await model.fetch(planID: "p"))
+        let feedback = RouteFeedback()
+        for expected in [TrailTeamSession.RouteUpdate.recommended, .replaced, .cleared] {
+            let previous = try XCTUnwrap(model.team)
+            if expected == .cleared { try await model.act("clear") }
+            else { try await model.act("publish", privateRoute: upload) }
+            let local = try XCTUnwrap(model.localUpdate(since: previous))
+            XCTAssertEqual(local, expected)
+            local.present(using: AppFeedback(client: feedback))
+            // The sheet can receive its change after both the POST and a same-version refresh.
+            try await model.act("refresh_code")
+            await Task.yield()
+            let current = try XCTUnwrap(model.team)
+            XCTAssertNil(model.externalUpdate(for: current))
+            XCTAssertNil(model.localUpdate(since: current))
+        }
+        XCTAssertEqual(feedback.events.map(\.level), [.success, .success, .success])
+        XCTAssertTrue(feedback.events.allSatisfy { $0.presentation == .toast })
+        XCTAssertEqual(Set(feedback.events.map(\.message)).count, 3)
+    }
+
+    @MainActor func testExternalRouteUpdatesAndRejectedWriteNeverShowSuccess() async throws {
+        var revision = 3
+        let client = try runtime { method, _, _, body, _ in
+            if method == "POST" {
+                let command = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
+                if command["action"] as? String == "clear" { throw DestinationAPIError.http(403, "LEADER_REQUIRED") }
+                revision += 1
+            }
+            return try self.routeSnapshot(revision, clear: revision == 5)
+        }
+        defer { client.stop(logout: true) }
+        let model = TrailTeamSession()
+        model.bind(client, recording: false)
+        model.enter(try await model.fetch(planID: "p"))
+        let previous = try XCTUnwrap(model.team)
+        do {
+            try await model.act("clear")
+            XCTFail("A rejected cancellation must reach the error handler")
+        } catch { XCTAssertEqual(error.localizedDescription, L10n.ui("仅队长可以操作。")) }
+        XCTAssertEqual(model.team, previous)
+        XCTAssertNil(model.localUpdate(since: previous))
+        let feedback = RouteFeedback()
+        for expected in [TrailTeamSession.RouteUpdate.external, .externalClear] {
+            try await model.act("refresh_code")
+            let current = try XCTUnwrap(model.team)
+            let external = try XCTUnwrap(model.externalUpdate(for: current))
+            XCTAssertEqual(external, expected)
+            external.present(using: AppFeedback(client: feedback))
+            XCTAssertNil(model.localUpdate(since: previous))
+            XCTAssertNil(model.externalUpdate(for: previous))
+        }
+        XCTAssertEqual(feedback.events.map(\.level), [.info, .info])
+        XCTAssertTrue(feedback.events.allSatisfy { $0.presentation == .toast })
+    }
+}
+
+extension TrailTeamSessionTests {
+    @MainActor func testRoutePanelIgnoresOwnRevisionAndNotifiesOnceForRemoteChange() async throws {
+        var revision = 3
+        let client = try runtime { method, _, _, body, _ in
+            if method == "POST" {
+                let command = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
+                revision = command["action"] as? String == "clear" ? 4 : 5
+            }
+            return try self.routeSnapshot(revision, clear: revision == 4)
+        }
+        let model = TrailTeamSession()
+        model.bind(client, recording: false)
+        model.enter(try await model.fetch(planID: "p"))
+        let feedback = RouteFeedback()
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let record = HikingRecordingSession(locationManager: FixSource(), storeDirectory: directory, initialOwner: 1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let panel = TeamPanelView(panel: .route, team: model, enter: { _ in }, focus: { _ in },
+                                  follow: { _ in }, recordingMode: false)
+            .environmentObject(record).environment(client)
+            .environment(\.appFeedback, AppFeedback(client: feedback))
+        window.rootViewController = UIHostingController(rootView: panel)
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            model.close()
+            client.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        // Trigger the local write outside the view, so busy is already false at observation time.
+        try await model.act("clear")
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(feedback.events.isEmpty)
+        try await model.act("refresh_code")
+        for _ in 0..<50 where feedback.events.isEmpty { try await Task.sleep(for: .milliseconds(40)) }
+        try await model.act("refresh_code")
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(feedback.events.map(\.level), [.info])
+        XCTAssertEqual(feedback.events.first?.presentation, .toast)
+    }
+}

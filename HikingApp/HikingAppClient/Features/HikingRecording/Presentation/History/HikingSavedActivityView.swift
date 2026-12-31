@@ -7,7 +7,6 @@ struct HikingSavedActivityView: View {
     let record: HikingSavedRecord
     let onOpenRecording: () -> Void
     var onDeleted: (() -> Void)?
-    var localPreview = false
     var autoReplay = false
     var finishIssue: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -112,7 +111,7 @@ struct HikingSavedActivityView: View {
                         crewCard
                         HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                         photoStrip
-                        if !localPreview { publicationCard }
+                        publicationCard
                         DisclosureGroup(isExpanded: $showDetails) {
                             VStack(alignment: .leading, spacing: 16) {
                                 activityData
@@ -172,7 +171,7 @@ struct HikingSavedActivityView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    if !localPreview, record.pointCount > 1 {
+                    if record.pointCount > 1 {
                         NavigationLink {
                             ActivityRouteBuilder(session: session, record: record, openRecording: onOpenRecording)
                         } label: { Label(L10n.ui("生成或查看线路"), systemImage: "map") }
@@ -339,7 +338,7 @@ struct HikingSavedActivityView: View {
             .sheet(isPresented: $mapPanel) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if !localPreview, segments.contains(where: { $0.count >= 2 }) {
+                        if segments.contains(where: { $0.count >= 2 }) {
                             Button(session.canResume ? L10n.ui("沿此路线走") : L10n.ui("再走一次")) {
                                 session.selectReference(record)
                                 guard session.referenceRecordID == record.id else {
@@ -446,7 +445,7 @@ struct HikingSavedActivityView: View {
     }
 
     private func bindCrew() -> CrewReplaySync? {
-        guard let api = destinationAPI, let owner = api.accountID, !localPreview else { return nil }
+        guard let api = destinationAPI, let owner = api.accountID else { return nil }
         let backend = HikingOSSBackend(baseURL: api.baseURL, accountID: owner, tokens: api.tokens)
         return session.crew(for: record.id, api: backend)
     }
@@ -811,7 +810,7 @@ private extension HikingSavedActivityView {
                     .disabled(submitting)
                 }
             }
-            if !localPreview { visibilityMenu(compact: false) }
+            visibilityMenu(compact: false)
         }
     }
 

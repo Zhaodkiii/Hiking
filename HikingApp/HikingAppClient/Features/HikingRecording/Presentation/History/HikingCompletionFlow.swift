@@ -8,10 +8,6 @@ struct HikingCompletionFlow: View {
     let onDone: () -> Void
     var finishIssue: String? = nil
 
-    #if DEBUG
-    var debugImport: HikingDebugImport = .shared
-    #endif
-
     private var savedDetail: some View {
         HikingSavedActivityView(session: session, record: record,
                                 onOpenRecording: onOpenRecording, onDeleted: onDone, autoReplay: true, finishIssue: finishIssue)
@@ -19,17 +15,7 @@ struct HikingCompletionFlow: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                #if DEBUG
-                if debugImport.session?.records.first?.id == record.id {
-                    DebugHikeDetail(close: onDone, autoReplay: true, slot: debugImport)
-                } else {
-                    savedDetail
-                }
-                #else
-                savedDetail
-                #endif
-            }
+            savedDetail
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(L10n.ui("完成"), action: onDone).accessibilityIdentifier("completed.done")

@@ -571,9 +571,7 @@ struct HikingWaypointComposer: View {
                 }
                 // One confirmation per committed batch. Restoring an old track must never simulate a save.
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                if !session.usingTestTrack {
-                    feedback.success(savedMessage(albumOnly: albumOnly), source: "recording.waypoint")
-                }
+                feedback.success(savedMessage(albumOnly: albumOnly), source: "recording.waypoint")
                 dismiss()
             } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "recording.waypoint") } }
         }

@@ -53,7 +53,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     private func updateRecoveryMonitoring() {
         guard let recovery else { return }
-        let id = (phase == .recording || waitingForWake) && !usingTestTrack &&
+        let id = (phase == .recording || waitingForWake) &&
             recovery.supported && autoResumeEnabled ? header?.id : nil
         if id == nil { waitingForWake = false }
         if recovery.armedID != id { recovery.armedID = id }
@@ -197,57 +197,113 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return result
     }
     var recordingCrew: CrewReplaySync? {
-        guard let id = liveRecordID, let context = broadcast.context, !usingTestTrack,
+        guard let id = liveRecordID, let context = broadcast.context,
               (try? context.sourceAccount()) == context.accountID else { return nil }
         return crew(for: id, api: context.api)
     }
     #if DEBUG
-    @Published private(set) var debugRecord: HikingSavedRecord?
-    var debugTargetID: String? { phase == .recording ? (debugRecord?.id ?? header?.id) : nil }
+    @Published private(set) var debugPlayback: DebugTrailPlayback?
+    private var debugTask: Task<Void, Never>?
 
-    func replaceRecording(with source: HikingRecordingSession, target: String) throws {
-        guard let record = source.records.first, let imported = source.store else { throw HikingImportError.empty }
-        let lines = try imported.segments(for: record.id)
-        let markers = try imported.waypoints(for: record.id)
-        let profile = try imported.elevationProfile(for: record.id)
+    var canPlayTeamTrail: Bool {
+        guard let team = liveInteraction.team.team, team.isLeader, team.lifecycle == "active",
+              let version = team.routeVersionId, let reference = publishedReference,
+              !referenceReversed, !referenceSegments.isEmpty else { return false }
+        return reference.versionId == (team.teamOnly == true ? "team-" + version : version)
+    }
+
+    func playDebugTrail(speed: Int) {
+        guard phase == .recording, canPlayTeamTrail, header != nil else { return }
+        if let run = debugPlayback {
+            if run.progress >= 1 { pause() } else { debugPlayback?.speed = speed }
+            return
+        }
+        guard let run = DebugTrailPlayback(lines: referenceSegments, reference: mapReferenceID, speed: speed) else {
+            locationMessage = "请先选择可用的参考线路"
+            return
+        }
         finishPendingWrite()
-        guard debugTargetID == target, canShowActiveActivity, failedBatch == nil, let store else {
-            throw TrackStoreError(message: L10n.ui("当前记录已改变，请重新选择文件。"))
+        if filter.previous != nil {
+            header?.segment += 1
+            filter = HikingFixFilter(firstReason: "resume")
         }
-        // Only retire this exact open draft once the isolated replacement is fully readable.
-        if let current = header {
-            try store.removeDebugDraft(current.id)
-            liveActivity.finish(current)
+        debugPlayback = run
+        debugStep(seconds: 0)
+        debugTask = Task { @MainActor [weak self] in
+            var last = Date()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, let run = self.debugPlayback else { return }
+                let now = Date()
+                defer { last = now }
+                guard self.phase == .recording else { continue }
+                guard self.canPlayTeamTrail, self.mapReferenceID == run.reference else {
+                    self.stopDebugTrail()
+                    return
+                }
+                if run.progress >= 1 {
+                    // Keep the last normal team fix visible for a polling cycle before pause closes the lease.
+                    if self.liveInteraction.team.sharing && now.timeIntervalSince(self.location?.timestamp ?? now) < 6 {
+                        continue
+                    }
+                    self.pause()
+                    self.locationMessage = "已到达终点，可结束并保存记录"
+                    return
+                }
+                self.debugStep(seconds: min(2, now.timeIntervalSince(last)))
+            }
         }
-        checkpointTask?.cancel()
-        checkpointTask = nil
-        motionSampler = nil
-        runStart = nil
-        #if !targetEnvironment(macCatalyst)
-        manager.allowsBackgroundLocationUpdates = false
-        #endif
-        clearSession(finished: false)
-        debugRecord = record
-        baselineSeconds = Double(record.seconds)
-        distanceMeters = record.distanceMeters
-        ascentMeters = record.ascentMeters
-        descentMeters = record.descentMeters
-        elevationProfile = profile
-        segments = lines
-        waypoints = markers
-        location = nil
-        phase = .recording
-        updateLocationMonitoring()
+    }
+
+    private func debugStep(seconds: Double) {
+        guard var run = debugPlayback, var h = header, let store else { return }
+        var coordinates = run.advance(seconds: seconds)
+        // Resume with the last simulated fix so the first moving leg isn't lost.
+        if seconds > 0, filter.previous == nil, let anchor = location {
+            run.breaks = Set(run.breaks.map { $0 + 1 })
+            coordinates.insert(anchor.coordinate, at: 0)
+        }
+        let stamp = Date()
+        let fixes = coordinates.enumerated().map { i, coordinate in
+            CLLocation(coordinate: coordinate, altitude: 0, horizontalAccuracy: 4, verticalAccuracy: -1,
+                       course: -1, speed: 1, timestamp: stamp.addingTimeInterval(
+                        -seconds * Double(coordinates.count-1-i) / Double(coordinates.count)))
+        }
+        guard let latest = fixes.last else { return }
+        var candidate = filter
+        let batch = candidate.playback(fixes, breaks: run.breaks, header: &h)
+        h.seconds = elapsed
+        do {
+            try store.save(h, fixes: batch.fixes, segmentReasons: batch.reasons, counts: batch.counts)
+        } catch { pause(reason: .storageError); storageError(error); return }
+        debugPlayback = run
+        location = latest
+        lostFix = false
+        locationMessage = nil
+        liveInteraction.team.updateLocation(latest)
+        referenceProgress = referencePath.progress(at: latest)
+        deviationStatus = .onRoute
+        publish(h, candidate, batch)
+        if run.progress >= 1 && !liveInteraction.team.sharing {
+            debugTask?.cancel()
+            debugTask = nil
+            pause()
+            locationMessage = "已到达终点，可结束并保存记录"
+        }
+    }
+
+    func stopDebugTrail() {
+        if phase == .recording { pause() }
+        clearDebugTrail()
+    }
+
+    private func clearDebugTrail() {
+        debugTask?.cancel()
+        debugTask = nil
+        debugPlayback = nil
     }
     #endif
 
-    var usingTestTrack: Bool {
-        #if DEBUG
-        debugRecord != nil
-        #else
-        false
-        #endif
-    }
     var chatPlanID: String? { (header?.plan ?? preparedPlan)?.planID.uuidString.lowercased() }
     private var preparedPlan: HikingPlanRecordingContext?
     private var runStart: ContinuousClock.Instant?
@@ -272,7 +328,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     let motionAccess: RecordingMotionAccess
 
     private func recheckRecordingAccess() {
-        if phase == .recording && !usingTestTrack && !recordingPermissions.canStart {
+        if phase == .recording && !recordingPermissions.canStart {
             pause(reason: .permissionDenied)
         }
         objectWillChange.send()
@@ -391,7 +447,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     private func updateLocationMonitoring() {
         updateRecoveryMonitoring()
-        let authorized = !usingTestTrack && [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus)
+        let authorized = [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus)
         let needsLocation = authorized && (phase == .recording || mapVisible)
         if needsLocation != monitoringLocation {
             monitoringLocation = needsLocation
@@ -411,14 +467,16 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func requestMapLocation() {
-        guard !usingTestTrack, !monitoringLocation, pending == nil else { return }
+        guard !monitoringLocation, pending == nil else { return }
         request(.map)
     }
 
     func start() { guard phase == .ready else { return }; request(.start) }
     func resume() {
         guard phase == .paused, canShowActiveActivity else { return }
-        if usingTestTrack { phase = .recording; return }
+        #if DEBUG
+        if debugPlayback?.progress == 1 { clearDebugTrail() }
+        #endif
         request(.resume)
     }
 
@@ -443,7 +501,6 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         mapAuthorization = manager.authorizationStatus
         if mapAuthorization == .notDetermined { requestedAlways = false }
-        guard !usingTestTrack else { return }
         if phase == .recording && !recordingPermissions.canStart {
             pause(reason: .permissionDenied)
         }
@@ -523,7 +580,6 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     func pause() { pause(reason: .user) }
 
     private func pause(reason: HikingPauseReason) {
-        if usingTestTrack { phase = .paused; return }
         finishPendingWrite()
         pending = nil
         guard phase == .recording, var h = header else { return }
@@ -559,13 +615,6 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     /// A failed commit keeps the same paused activity available for retry or recovery.
     @discardableResult func finish() -> HikingSavedRecord? {
         guard canResume, canShowActiveActivity else { return nil }
-        #if DEBUG
-        if let debugRecord {
-            clearSession()
-            updateLocationMonitoring()
-            return debugRecord
-        }
-        #endif
         if phase == .recording { pause() }
         guard phase == .paused, retryFailedBatch(), var h = header, let store else { return nil }
         h.seconds = baselineSeconds
@@ -613,7 +662,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         broadcast.clearTeamPreference(self)
         broadcast.stop()
         #if DEBUG
-        debugRecord = nil
+        clearDebugTrail()
         #endif
         if finished { liveInteraction.team.finishActivity() }
         liveInteraction.endSession()
@@ -1011,7 +1060,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard !usingTestTrack else { return }
+        #if DEBUG
+        guard debugPlayback == nil else { return }
+        #endif
         finishPendingWrite()
         let now = Date()
         let usable = locations.filter {
@@ -1141,7 +1192,6 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard !usingTestTrack else { return }
         if let cause = error as? CLError, cause.code == .denied {
             cancelPendingWake()
             permissionDenied()

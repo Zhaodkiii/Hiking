@@ -1,6 +1,114 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "所选线路已变更，请重新确认后跟随。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected route changed. Check the latest route before following."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选线路已变更，请重新确认后跟随。"
+          }
+        }
+      }
+    },
+    "队伍已取消线路推荐。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The team route recommendation was removed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队伍已取消线路推荐。"
+          }
+        }
+      }
+    },
+    "队伍推荐线路已变更，已显示最新线路。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The team recommendation changed. You’re viewing the latest route."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队伍推荐线路已变更，已显示最新线路。"
+          }
+        }
+      }
+    },
+    "已取消推荐": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Route recommendation removed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消推荐"
+          }
+        }
+      }
+    },
+    "队伍线路已更新": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Team route updated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队伍线路已更新"
+          }
+        }
+      }
+    },
+    "已推荐给队友": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Route recommended to your team"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已推荐给队友"
+          }
+        }
+      }
+    },
     "队伍拉开了距离": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -22789,24 +22897,6 @@
         }
       }
     },
-    "导入测试行程": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import Test Trip"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入测试行程"
-          }
-        }
-      }
-    },
     "导入离线底图": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -28293,42 +28383,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前范围版本"
-          }
-        }
-      }
-    },
-    "当前记录已改变，无法覆盖。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording changed. Can’t overwrite."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前记录已改变，无法覆盖。"
-          }
-        }
-      }
-    },
-    "当前记录已改变，请重新选择文件。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording changed. Select the file again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前记录已改变，请重新选择文件。"
           }
         }
       }
@@ -44767,24 +44821,6 @@
         }
       }
     },
-    "正在导入测试行程": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importing test trip"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在导入测试行程"
-          }
-        }
-      }
-    },
     "正在导入照片，剩余 {1} 张": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -47701,42 +47737,6 @@
         }
       }
     },
-    "测试行程导入失败": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test Import Failed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "测试行程导入失败"
-          }
-        }
-      }
-    },
-    "测试记录": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test Recording"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "测试记录"
-          }
-        }
-      }
-    },
     "测试轨迹 · 已停止 GPS 采集": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -50451,24 +50451,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "用户"
-          }
-        }
-      }
-    },
-    "用文件替换本次记录的轨迹和标记": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replace current track and markers from file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用文件替换本次记录的轨迹和标记"
           }
         }
       }
@@ -69373,24 +69355,7 @@
         }
       }
     },
-    "队伍或推荐线路已变更，请重新进入队伍线路。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team or recommendation changed. Reopen Team Route."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队伍或推荐线路已变更，请重新进入队伍线路。"
-          }
-        }
-      }
-    },
+
     "队伍或线路已更新，请重新确认。": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -69517,24 +69482,7 @@
         }
       }
     },
-    "队伍线路已更新，请查看最新版。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team route updated. View latest."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队伍线路已更新，请查看最新版。"
-          }
-        }
-      }
-    },
+
     "队伍群": {
       "generatesSymbol": false,
       "extractionState": "manual",

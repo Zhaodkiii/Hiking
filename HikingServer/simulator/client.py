@@ -10,7 +10,7 @@ import requests
 from rest_framework_simplejwt.tokens import AccessToken
 
 
-class Rejected(Exception):
+class Rejected(RuntimeError):
     def __init__(self, status, code):
         self.status = status
         super().__init__(f"{status} {code}")
@@ -81,7 +81,30 @@ class Mobile:
             "coordinate_system": "WGS84",
             "segments": [{"id": "segment-0", "start_reason": "start", "points": walker.points}],
         }
-        files = {"track": gzip.compress(json.dumps(track).encode(), mtime=0), "markers": b"[]"}
+        live = []
+        if hasattr(walker, "events"):
+            from .events import archive, markers, send_crew
+
+            track["segments"] = []
+            from itertools import groupby
+
+            for leg, points in groupby(walker.points, key=lambda p: p["leg"]):
+                track["segments"].append(
+                    {
+                        "id": f"segment-{leg}",
+                        "start_reason": "start" if not leg else "signal_recovered",
+                        "points": [{k: v for k, v in p.items() if k != "leg"} for p in points],
+                    }
+                )
+            live, crew = markers(self, walker)
+            send_crew(self, walker, crew)
+        files = {
+            "track": gzip.compress(json.dumps(track).encode(), mtime=0),
+            "markers": json.dumps(live).encode(),
+        }
+        if getattr(walker, "finished", False):
+            archive(self, walker, files["track"])
+            return
         payload = {"team_session": session} if walker.kind == "teammate" else {"session": session}
         for kind, data in files.items():
             payload[kind] = {
@@ -98,8 +121,8 @@ class Mobile:
             "distance": walker.metres,
             "seconds": int(walker.elapsed),
             "ascent": 0,
-            "count": 0,
-            "photos": [],
+            "count": len(live),
+            "photos": [file for marker in live for file in marker["photos"]],
             "route": walker.trail.title,
         }
         self.call(walker.actor, "POST", path, receipt=grant["receipt"], summary=stats, **payload)
@@ -137,6 +160,8 @@ class BackgroundMobile(Mobile):
 
         sample = copy(walker)
         sample.points = walker.points.copy()
+        if hasattr(walker, "events"):
+            sample.events = walker.events.copy()
         self.transfer(("轨迹", walker.actor.pk), Mobile.broadcast, sample, session)
 
     def collect(self):

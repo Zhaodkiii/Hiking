@@ -10,6 +10,7 @@
       <template v-if="column.key === 'name'">
         <strong>{{ record.title || '未命名队伍' }}</strong>
         <div class="muted">{{ record.leader }} · {{ record.destination || '未指定地点' }}</div>
+        <span v-if="record.needs_confirmation" class="warning">集合前需确认成行</span>
       </template>
       <template v-if="column.key === 'route'">{{ record.route || '等待发布线路' }}</template>
       <template v-if="column.key === 'size'">
@@ -17,14 +18,13 @@
         <div class="muted">上限 {{ record.capacity }} 人</div>
       </template>
       <template v-if="column.key === 'mode'">
-        {{ record.mode === 'follow' ? '跟随队长' : '自主徒步' }}
-        <div class="muted">{{ record.count }} 人 · {{ record.speed }} m/s</div>
+        <a-select :value="record.mode" :aria-label="record.title + '模拟方式'" :disabled="!!saving"
+          :options="modes" style="width: 120px" @change="save(record, record.enabled, $event)" />
       </template>
       <template v-if="column.key === 'run'">
         <a-switch :aria-label="record.title + '模拟队员'" :checked="record.enabled" :loading="saving === record.id"
           :disabled="!!saving || (!record.enabled && record.real >= record.capacity)"
           checked-children="开" un-checked-children="关" @change="save(record, !record.enabled)" />
-        <a-button type="link" size="small" :disabled="!!saving" @click="edit(record)">设置</a-button>
         <div class="muted">{{ record.message || (record.real >= record.capacity ? '队伍已满' : '未开启') }}</div>
       </template>
     </template>
@@ -34,29 +34,6 @@
     <a-button :disabled="!history.length || loading" @click="previous">上一页</a-button>
     <a-button :disabled="!next || loading" @click="more">下一页</a-button>
   </div>
-  <a-modal :open="!!draft" :title="draft?.title + ' · 模拟队员'" ok-text="保存" cancel-text="取消"
-    :confirm-loading="!!saving" @cancel="draft = undefined" @ok="draft && save(draft, draft.enabled)">
-    <a-form v-if="draft" layout="vertical">
-      <a-form-item label="移动模式">
-        <a-radio-group v-model:value="draft.mode">
-          <a-radio-button value="follow">跟随队长</a-radio-button>
-          <a-radio-button value="auto">自主徒步</a-radio-button>
-        </a-radio-group>
-        <p class="muted">{{ draft.mode === 'follow' ? '队长共享位置前在起点集合，之后沿线路前后分布。' : '队长不移动时，队员也会沿线路自行往返。' }}</p>
-      </a-form-item>
-      <a-form-item label="模拟人数">
-        <a-input-number v-model:value="draft.count" :min="1" :max="20" :precision="0" />
-        <span class="muted"> 最多可容纳 {{ Math.max(0, draft.capacity - draft.real) }} 名模拟队员</span>
-      </a-form-item>
-      <a-form-item label="基准步速（米 / 秒）">
-        <a-input-number v-model:value="draft.speed" :min="0.3" :max="3" :step="0.1" />
-      </a-form-item>
-      <a-form-item label="模拟掉队与断联"><a-switch v-model:checked="draft.dropout" /></a-form-item>
-      <a-form-item label="开启模拟队员"><a-switch v-model:checked="draft.enabled" :disabled="!draft.enabled && draft.real >= draft.capacity" /></a-form-item>
-      <a-alert type="info" show-icon message="使用独立测试账号，按空位加入。需在队伍内发布线路。关闭时只移除本次模拟成员。" />
-      <a-alert v-if="error" type="error" :message="error" />
-    </a-form>
-  </a-modal>
 </template>
 
 <script setup lang="ts">
@@ -66,7 +43,7 @@ import { adminGet, adminPost, type Page } from './api';
 type Team = {
   id: string; title: string; leader: string; destination: string; route: string; capacity: number;
   real: number; simulated: number; message: string; mode: 'auto' | 'follow'; enabled: boolean;
-  count: number; speed: number; dropout: boolean;
+  needs_confirmation: boolean;
 };
 const columns = [
   { title: '队伍 / 队长', key: 'name' }, { title: '队伍线路', key: 'route' },
@@ -78,7 +55,10 @@ const rows = ref<Team[]>([]);
 const term = ref('');
 const loading = ref(false);
 const saving = ref('');
-const draft = ref<Team>();
+const modes = [
+  { value: 'follow', label: '跟随队长' },
+  { value: 'auto', label: '自主徒步' },
+];
 const error = ref('');
 const next = ref<string | null>();
 const history = ref<string[]>([]);
@@ -103,14 +83,12 @@ async function load(silent = false) {
 function search() { query = term.value.trim(); cursor = ''; history.value = []; void load(); }
 function previous() { cursor = history.value.pop() || ''; void load(); }
 function more() { if (next.value) { history.value.push(cursor); cursor = next.value; void load(); } }
-function edit(row: Team) { draft.value = { ...row }; error.value = ''; }
-async function save(row: Team, enabled: boolean) {
+async function save(row: Team, enabled: boolean, mode: unknown = row.mode) {
+  if (mode !== 'follow' && mode !== 'auto') return;
   if (saving.value) return;
   saving.value = row.id;
   try {
-    const { mode, speed, count, dropout } = row;
-    await adminPost(root + row.id + '/', { enabled, mode, speed, count, dropout });
-    draft.value = undefined;
+    await adminPost(root + row.id + '/', { enabled, mode });
     await load(true);
   } catch (cause) { error.value = (cause as Error).message; }
   finally { saving.value = ''; }
@@ -119,7 +97,7 @@ let timer: ReturnType<typeof setInterval>;
 onMounted(() => {
   void load();
   timer = setInterval(() => {
-    if (!document.hidden && !draft.value && !saving.value && !loading.value) void load(true);
+    if (!document.hidden && !saving.value && !loading.value) void load(true);
   }, 6000);
 });
 onBeforeUnmount(() => clearInterval(timer));
@@ -130,4 +108,5 @@ onBeforeUnmount(() => clearInterval(timer));
 .controls .ant-input-affix-wrapper { width: min(100%, 340px); }
 .muted { color: var(--hiking-muted); font-size: 13px; margin-top: 5px; }
 .pager { justify-content: flex-end; }
+.warning { color: #ad5800; font-size: 12px; }
 </style>

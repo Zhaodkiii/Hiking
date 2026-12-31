@@ -27,9 +27,6 @@ from .hiking_views import require_action
 class TeamInput(serializers.Serializer):
     enabled = serializers.BooleanField()
     mode = serializers.ChoiceField(["follow", "auto"], required=False)
-    count = serializers.IntegerField(min_value=1, max_value=20, required=False)
-    speed = serializers.FloatField(min_value=0.3, max_value=3, required=False)
-    dropout = serializers.BooleanField(required=False)
 
 
 def accessible(request):
@@ -53,23 +50,29 @@ def available():
 
 def describe(plan):
     scene = getattr(plan, "simulation", None) or TeamSimulation()
-    message = scene.message
-    if scene.enabled and (not scene.heartbeat or now() - scene.heartbeat > timedelta(seconds=90)):
+    choice = getattr(plan, "teamrecommendation", None)
+    if choice and choice.private_id:
+        route = choice.title
+    else:
+        version = choice.version if choice else plan.route_version
+        route = version.title if version else ""
+    message = scene.message if scene.enabled else ""
+    if scene.enabled and not route:
+        message = "等待队长发布线路"
+    elif scene.enabled and (not scene.heartbeat or now() - scene.heartbeat > timedelta(seconds=90)):
         message = "等待模拟器响应"
     return {
         "id": str(plan.uuid),
         "title": plan.title,
         "leader": name(plan.organizer),
         "destination": plan.destination.name if plan.destination else "",
-        "route": plan.route_version.title if plan.route_version else "",
+        "route": route,
+        "needs_confirmation": plan.lifecycle == Plan.Lifecycle.SCHEDULED,
         "capacity": plan.max_people,
         "real": 1 + plan.occupied_count - plan.synthetic,
         "simulated": plan.synthetic,
         "enabled": scene.enabled,
         "mode": scene.mode,
-        "speed": scene.speed,
-        "count": scene.count,
-        "dropout": scene.dropout,
         "message": message,
     }
 
@@ -84,7 +87,9 @@ class AdminTeamSimulation(ManagementJSONView):
                 Q(title__icontains=term)
                 | Q(organizer__hikingprofile__nickname__icontains=term)
                 | Q(destination__name__icontains=term)
-                | Q(route_version__title__icontains=term)
+                | Q(teamrecommendation__isnull=True, route_version__title__icontains=term)
+                | Q(teamrecommendation__version__title__icontains=term)
+                | Q(teamrecommendation__title__icontains=term)
             )
             try:
                 match |= Q(uuid=UUID(term))
@@ -93,8 +98,19 @@ class AdminTeamSimulation(ManagementJSONView):
             query = query.filter(match)
         occupied = occupied_filter(now(), "participants__")
         query = (
-            query.select_related("simulation", "organizer__hikingprofile", "destination", "route_version")
-            .defer("simulation__sessions", "route_version__geometry")
+            query.select_related(
+                "simulation",
+                "organizer__hikingprofile",
+                "destination",
+                "route_version",
+                "teamrecommendation__version",
+            )
+            .defer(
+                "simulation__sessions",
+                "route_version__geometry",
+                "teamrecommendation__snapshot",
+                "teamrecommendation__version__geometry",
+            )
             .annotate(
                 occupied_count=Count("participants", filter=occupied),
                 synthetic=Count(
@@ -114,6 +130,7 @@ class AdminTeamSimulation(ManagementJSONView):
         if data["enabled"] and not Plan.objects.filter(available(), pk=plan.pk).exists():
             raise APIError("TEAM_UNAVAILABLE", status_code=409)
         scene, _ = TeamSimulation.objects.get_or_create(plan=plan)
+        data.update(count=6, speed=1.0, dropout=True)
         if any(getattr(scene, k) != v for k, v in data.items()):
             TeamSimulation.objects.filter(pk=scene.pk).update(
                 **data,

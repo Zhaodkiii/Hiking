@@ -91,9 +91,13 @@ nonisolated struct CrewTimeline {
         let seconds = min(26.0, 14 + Double(tracks.count))
         walk = seconds
         var ranges = [(Double, Double)]()
+        // The first track belongs to the recording owner. Teammates share its time window.
+        let start = tracks.first?.start ?? 0
+        let end = tracks.first?.end ?? 0
         for track in tracks {
             for (a,b) in zip(track.fixes, track.fixes.dropFirst()) where a.part == b.part && b.distance > a.distance {
-                ranges.append((a.time, b.time))
+                let from = max(start, a.time), to = min(end, b.time)
+                if from < to { ranges.append((from, to)) }
             }
         }
         var merged = [(Double, Double, Double)]()
@@ -115,7 +119,8 @@ nonisolated struct CrewTimeline {
             if $0.1.photos.isEmpty != $1.1.photos.isEmpty { return !$0.1.photos.isEmpty }
             return $0.1.time < $1.1.time
         }) {
-            guard events.count < 6, marker.time >= person.start, marker.time <= person.end + 60,
+            guard events.count < 6, marker.time >= start, marker.time <= end,
+                  marker.time >= person.start, marker.time <= person.end + 60,
                   let range = merged.last(where: { $0.0 <= marker.time }) else { continue }
             let at = (range.2 + min(range.1, marker.time) - range.0) / max(total, 0.001) * seconds
             if events.allSatisfy({ abs($0.at - at) >= 1.8 }) {

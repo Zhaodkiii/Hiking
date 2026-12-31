@@ -50,7 +50,6 @@ nonisolated struct PlanLiveSnapshot: Decodable, Identifiable, Hashable, Sendable
     let code: String?
     let codeExpiresAt: String?
     var id: String { planId }
-    var routeVersion: Int { routeRevision }
     var route: TrailTeamRoute? {
         routeVersionId.map { TrailTeamRoute(id: $0, title: routeTitle ?? L10n.ui("队伍线路")) }
     }

@@ -1,22 +1,26 @@
 """Drive synthetic members inside a human-owned plan. Never act as its organizer."""
 
 import logging
-from math import sin
 from random import uniform
 from time import monotonic
 
+from django.core.cache import caches
 from django.db import close_old_connections, connections, transaction
 from django.utils.timezone import now
 from hiking_plans.models import Plan
 from hiking_plans.presentation import effective_lifecycle, occupied
 from hiking_plans.services import clear_live_membership
+from hiking_records.models import CrewReplay
+from hiking_routes.geo_store import PublicTrace, load, route_reference
 from hiking_routes.models import TeamSimulation
-from map_chat.models import Room
+from map_chat import team_routes
+from map_chat.models import Room, TeamRecommendation
 from map_chat.trail import join
 from shapely.geometry import LineString
 
 from .client import BackgroundMobile, Rejected
 from .motion import Trail, Walker
+from .playback import PlaybackTrail, advance
 from .scene import CHAT, Scene, cleanup, identity
 
 log = logging.getLogger(__name__)
@@ -54,7 +58,14 @@ def reconcile(config, actors):
         return []
     enrolled = set(config.enrolled)
     wanted = {a.pk for a in actors} if config.enabled and running(plan) else set()
-    withdraw(plan, config.fieldactor_set.filter(pk__in=enrolled - wanted))
+    retiring = config.fieldactor_set.filter(pk__in=enrolled - wanted)
+    if effective_lifecycle(plan, now()) == "completed":
+        # Closed teams must retain historical membership for the normal seven-day replay ACL.
+        archived = CrewReplay.objects.filter(
+            member__room__plan=plan, finished=True, revoked=False, expires__gt=now()
+        ).values("member__user_id")
+        retiring = retiring.exclude(user_id__in=archived)
+    withdraw(plan, retiring)
     enrolled &= wanted
     # A removed actor leaves a vacancy for a human, even after worker restart.
     removed = plan.participants.filter(
@@ -77,15 +88,24 @@ def reconcile(config, actors):
 
 
 def plan_trail(plan):
-    version = plan.route_version
-    if not version:
-        return None
-    legs = [
-        Trail(version.title, LineString([p[:2] for p in leg]))
-        for leg in version.geometry["coordinates"]
-        if len(leg) > 1
-    ]
-    return max((leg for leg in legs if leg.length > 0), key=lambda leg: leg.length, default=None)
+    # Same priority as the team map. An empty recommendation explicitly clears the route.
+    choice = TeamRecommendation.objects.filter(plan=plan).first()
+    if choice and choice.private_id:
+        title, geometry = choice.title, choice.snapshot["geometry"]
+    else:
+        version = team_routes.resolve(pk=team_routes.public_id(plan, choice))
+        if not version:
+            return None
+        title, geometry = version.title, version.geometry
+        if isinstance(geometry, PublicTrace):
+            # The database only stores a simplified preview for mobile publications.
+            ref = route_reference(version)
+            if not ref:
+                return None
+            geometry = load(ref)
+    legs = [Trail(title, LineString([p[:2] for p in leg])) for leg in geometry["coordinates"] if len(leg) > 1]
+    legs = [leg for leg in legs if leg.length > 0]
+    return PlaybackTrail(legs) if legs else None
 
 
 class TeamScene(Scene):
@@ -100,8 +120,8 @@ class TeamScene(Scene):
             "itinerary": config.plan.itinerary_revision,
             "revision": None,
         }
+        self.leader_finished = False
         self.leader = None
-        self.last_motion = 0
         self.waiting = True
         self.walkers = []
         for actor in actors:
@@ -141,56 +161,41 @@ class TeamScene(Scene):
         leader = next(m["id"] for m in detail["members"] if m["role"] == "leader")
         positions = self.api.call(actor, "GET", f"{CHAT}teams/{plan.uuid}/positions/")
         sample = next((p for p in positions["items"] if p["author"]["id"] == leader), None)
-        self.waiting = sample is None
+        self.waiting = True
         if sample:
-            self.set_leader(self.trail.nearest(sample["point"]))
+            offset = self.trail.nearest(sample["point"], sample.get("progress"))
+            if offset is not None:
+                self.waiting = False
+                self.set_leader(offset)
+        # A save closes the leader's lease. A pause or lost fix alone never ends a hike.
+        report = Plan.objects.values_list("attendance", flat=True).get(pk=plan.pk)
+        if self.leader is not None and report.get(str(plan.organizer_id), {}).get("finished"):
+            self.leader_finished = True
+            for w in self.walkers:
+                w.resume = w.next_update = 0
 
     def set_leader(self, metres):
-        if self.leader is None or abs(self.leader - metres) > 5:
-            self.last_motion = (now() - self.started).total_seconds()
-            if self.leader is None:
-                for w in self.walkers:
-                    w.next_update = 0
-            self.leader = metres
+        if self.leader is None or metres > self.leader + 2 or metres >= self.trail.length:
+            for w in self.walkers:
+                w.next_update = 0
+            self.leader = min(metres, self.trail.length)
 
     def update(self, w, elapsed):
-        if self.config.dropout and w.rank % 6 == 5 and elapsed >= w.offline_at:
-            w.resume = elapsed + uniform(320, 365)
-            w.offline_at = w.resume + uniform(420, 900)
+        if self.config.mode == "follow" and self.leader is None:
+            w.route_fraction, w.paused = 0, True
+            lease = self.share(w, "team", self.trail.point(0), now().isoformat())
+            w.next_update = elapsed + lease["interval_seconds"]
             return
-        dt = max(0, elapsed - w.elapsed)
-        previous = w.progress
-        if self.config.mode == "auto":
-            w.advance(elapsed)
-            position = self.trail.length - abs(
-                (w.progress + w.rank * 9) % (2 * self.trail.length) - self.trail.length
+        if not getattr(w, "reported", False):
+            self.api.call(
+                w.actor,
+                "POST",
+                f"{CHAT}plan-live/{self.team['id']}/",
+                action="resume_activity",
+                activity_id=w.activity,
             )
-        else:
-            position = min(self.trail.length, w.rank * 4)
-            if self.leader is not None:
-                rest = max(0, elapsed - self.last_motion - 60)
-                gap = w.offset if w.offset >= 0 else min(-w.rank * 3, w.offset + rest * w.pace)
-                target = max(0, min(self.trail.length, self.leader + gap + 4 * sin(elapsed / 70 + w.rank)))
-                step = dt * w.pace * 1.55
-                position = target if not w.points else previous + max(-step, min(step, target - previous))
-                if self.config.dropout and w.rank % 6 == 4 and (elapsed + w.phase) % 480 < 90 and w.points:
-                    position = previous
-            w.paused = self.leader is None or (bool(w.points) and abs(position - previous) < 1)
-            if w.points:
-                w.metres += abs(position - previous)
-            w.elapsed, w.progress = elapsed, position
-        point = self.trail.point(position)
-        stamp = now().isoformat()
-        recording = self.config.mode == "auto" or self.leader is not None
-        if recording:
-            w.points.append(dict(seq=len(w.points), time=stamp, horizontal_accuracy_m=6, **point))
-        w.route_fraction = position / self.trail.length
-        lease = self.share(w, "team", point, stamp)
-        w.next_update = elapsed + lease["interval_seconds"]
-        if not recording:
-            return
-        self.remember(w.actor, f"activities/{w.activity}/live/")
-        self.api.broadcast(w, lease["session_id"])
+            w.reported = True
+        advance(self, w, elapsed)
 
     def status(self):
         count = len(self.walkers)
@@ -198,7 +203,9 @@ class TeamScene(Scene):
             return "暂无模拟队员，检查名额或重新开启"
         label = "自主徒步" if self.config.mode == "auto" else "跟随队长"
         if self.config.mode == "follow" and self.waiting:
-            label = "等待队长共享，起点集合" if self.leader is None else "队长暂时离线"
+            label = "等待队长在线路上共享位置" if self.leader is None else "队长暂时离线"
+        else:
+            label += f" · {sum(w.metres for w in self.walkers) / count / self.trail.length:.0%}"
         offline = sum(w.resume > (now() - self.started).total_seconds() for w in self.walkers)
         if offline:
             label += f" · {offline} 人掉队"
@@ -222,10 +229,12 @@ def serve_team(pk, origin, stop):
             try:
                 updated = (
                     config.generation,
+                    plan.route_revision,
                     plan.route_version_id,
                     plan.itinerary_revision,
                     plan.organizer_id,
                 )
+                receipt = "sim:archived:" + ":".join(map(str, updated))
                 done = not running(plan)
                 if key != updated or done or not config.enabled:
                     api.drain()
@@ -233,12 +242,20 @@ def serve_team(pk, origin, stop):
                         cleanup(config, api)
                     if done or not config.enabled:
                         reconcile(config, [])
-                        current.update(enabled=False, message="队伍已结束" if done else "", heartbeat=now())
+                        current.update(
+                            enabled=False,
+                            message="队伍已结束" if done else "",
+                            heartbeat=now(),
+                        )
                         return
+                    if caches["map_chat"].get(receipt):
+                        current.update(heartbeat=now())
+                        stop.wait(3)
+                        continue
                     trail = plan_trail(plan)
                     if not trail:
                         reconcile(config, [])
-                        current.update(message="等待队长发布队伍线路", heartbeat=now())
+                        current.update(message="等待队长发布线路", heartbeat=now())
                         stop.wait(5)
                         continue
                     actors = [identity(config, str(i)) for i in range(config.count)]
@@ -249,9 +266,20 @@ def serve_team(pk, origin, stop):
                     refresh = 0
                 if monotonic() >= refresh:
                     active.refresh_members()
-                    refresh = monotonic() + 8
+                    refresh = monotonic() + 3
                 active.tick(stop.is_set)
-                current.update(message=(active.status() + api.collect())[:250], heartbeat=now())
+                message = active.status() + api.collect()
+                if active.walkers and all(getattr(w, "uploaded", {}).get("finished") for w in active.walkers):
+                    if config.sessions:
+                        cleanup(config, api)
+                    caches["map_chat"].set(
+                        receipt, True, max(60, int((plan.ends_eta - now()).total_seconds()))
+                    )
+                    message = f"已归档 · {len(active.walkers)} 人"
+                    current.update(message=message, heartbeat=now())
+                    key = active = None
+                    continue
+                current.update(message=message[:250], heartbeat=now())
                 stop.wait(2)
             except Exception as error:  # noqa: BLE001 - isolate the affected team
                 reason = str(error) if isinstance(error, Rejected) else type(error).__name__

@@ -24,6 +24,8 @@ class TeamTests(LiveServerTestCase):
     def setUp(self):
         test_sharing.SharingTests.setUp(self)
         dest = self.room.destination
+        dest.status = "published"
+        dest.save()
         route = Route.objects.create(destination=dest, status="published")
         version = RouteVersion.objects.create(
             route=route,
@@ -31,7 +33,10 @@ class TeamTests(LiveServerTestCase):
             version_no=1,
             primary_destination=dest,
             distance_m=3000,
-            geometry={"type": "MultiLineString", "coordinates": [[[110, 30], [110.02, 30], [110.02, 30.01]]]},
+            geometry={
+                "type": "MultiLineString",
+                "coordinates": [[[110, 30], [110.02, 30], [110.02, 30.01]]],
+            },
         )
         route.published_version = version
         route.save()
@@ -64,14 +69,20 @@ class TeamTests(LiveServerTestCase):
         self.assertEqual(self.client.get(ROOT).status_code, 403)
         self.client.force_authenticate(self.admin)
         with override_settings(FIELD_SIMULATOR=False):
-            self.assertEqual(self.client.post(self.url, {"enabled": True}, format="json").status_code, 403)
+            self.assertEqual(
+                self.client.post(self.url, {"enabled": True}, format="json").status_code,
+                403,
+            )
         self.assertEqual(
-            self.client.post(self.url, {"enabled": True, "count": -1}, format="json").status_code, 400
+            self.client.post(self.url, {"enabled": True, "mode": "invalid"}, format="json").status_code,
+            400,
         )
 
+    @patch("hiking_records.storage.bucket_for_upload")
     @patch("hiking_records.live.bucket_for_upload")
     @patch("accounts.avatars.bucket")
-    def test_modes(self, avatars, bucket):
+    def test_modes(self, avatars, bucket, storage):
+        storage.return_value.sign_url.return_value = "https://oss.example/upload"
         avatars.return_value.sign_url.return_value = bucket.return_value.sign_url.return_value = (
             "https://oss.example/test"
         )
@@ -124,7 +135,7 @@ class TeamTests(LiveServerTestCase):
         )
         self.assertFalse(self.client.get(self.path).json()["data"]["items"])
         cleanup(c, self.api)
-        c = self.toggle(enabled=True, mode="auto", speed=1.3)
+        c = self.toggle(enabled=True, mode="auto")
         run = TeamScene(c, self.api, plan_trail(self.plan), reconcile(c, actors))
         run.refresh_members()
         w = run.walkers[0]
@@ -147,3 +158,89 @@ class TeamTests(LiveServerTestCase):
             list(self.plan.participants.filter(status="accepted").values_list("user_id", flat=True)),
             [self.b.pk],
         )
+
+    def test_team_route_override_and_clear(self):
+        from map_chat.models import TeamRecommendation
+
+        self.toggle(enabled=True)
+        choice = TeamRecommendation.objects.create(
+            plan=self.plan,
+            private_id=uuid4(),
+            title="队长线路",
+            snapshot={"geometry": {"coordinates": [[[112, 31], [112.01, 31]], [[113, 32], [113.01, 32]]]}},
+        )
+        trail = plan_trail(self.plan)
+        self.assertEqual(trail.point(0)["lon"], 112)
+        self.assertEqual(trail.point(trail.length)["lon"], 113.01)
+        self.assertEqual(trail.segment(trail.starts[1]), 1)
+        self.assertIsNone(trail.nearest({"lon": 110, "lat": 30}))
+        row = self.client.get(ROOT, {"q": "队长线路"}).json()["data"]["items"][0]
+        self.assertEqual(row["route"], "队长线路")
+        choice.private_id, choice.snapshot, choice.title = None, None, ""
+        choice.save()
+        self.assertIsNone(plan_trail(self.plan))
+        row = self.client.get(ROOT).json()["data"]["items"][0]
+        self.assertEqual(row["route"], "")
+        self.assertEqual(row["message"], "等待队长发布线路")
+
+    @patch("hiking_records.storage.bucket_for_upload")
+    @patch("hiking_records.live.bucket_for_upload")
+    def test_follow_archive(self, live, storage):
+        from hiking_records.models import CrewReplay, HikingActivity
+
+        live.return_value.sign_url.return_value = storage.return_value.sign_url.return_value = (
+            "https://oss.example/upload"
+        )
+        c = self.toggle(enabled=True, mode="follow")
+        actor = identity(c, "0")
+        members = reconcile(c, [actor])
+        scene = TeamScene(c, self.api, plan_trail(self.plan), members)
+        scene.set_leader(scene.trail.length * 0.37)
+        scene.refresh_members()
+        w = scene.walkers[0]
+        scene.update(w, 1)
+        self.assertEqual(len(w.events), 3)
+        self.assertEqual(len(w.uploaded), 2)
+        self.client.force_authenticate(self.a)
+        url = "/api/v1/hiking/live/" + w.leases["team"]["session_id"] + "/"
+        self.assertEqual(self.client.get(url).json()["data"]["summary"]["photos"], 2)
+        self.assertEqual(
+            self.client.get(url + "photos/" + next(iter(w.uploaded.values())) + "/").status_code,
+            200,
+        )
+        scene.update(w, 5)
+        self.assertEqual(len(w.events), 3)
+        scene.set_leader(scene.trail.length)
+        scene.update(w, 10)
+        record = HikingActivity.objects.get(uuid=w.activity)
+        self.assertEqual(record.sync_revision, 1)
+        replay = CrewReplay.objects.get(activity=record)
+        self.assertTrue(replay.finished)
+        self.assertEqual(len(replay.markers), 7)
+        self.assertEqual(len(w.events), 7)
+        self.assertEqual(record.uploads.filter(purpose="activity_photo").count(), 3)
+        self.assertTrue(w.uploaded["finished"])
+        cleanup(c, self.api)
+        self.plan.refresh_from_db()
+        self.assertTrue(self.plan.attendance[str(actor.user_id)]["finished"])
+        self.plan.lifecycle = "completed"
+        self.plan.save()
+        reconcile(c, [])
+        replay.member.refresh_from_db()
+        self.assertIsNone(replay.member.revoked_at)
+        self.assertFalse(c.enrolled)
+
+    @patch("hiking_records.storage.bucket_for_upload")
+    def test_auto_finishes_once(self, storage):
+        storage.return_value.sign_url.return_value = "https://oss.example/upload"
+        c = self.toggle(enabled=True, mode="auto")
+        members = reconcile(c, [identity(c, "0")])
+        scene = TeamScene(c, self.api, plan_trail(self.plan), members)
+        scene.refresh_members()
+        w = scene.walkers[0]
+        scene.update(w, 9000)
+        self.assertTrue(w.uploaded["finished"])
+        scene.update(w, 9100)
+        self.assertEqual(w.metres, scene.trail.length)
+        self.assertEqual(len(w.events), 7)
+        cleanup(c, self.api)
