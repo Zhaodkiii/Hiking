@@ -7,6 +7,7 @@ struct HikingSavedActivityView: View {
     let record: HikingSavedRecord
     let onOpenRecording: () -> Void
     var onDeleted: (() -> Void)?
+    var localPreview = false
     var autoReplay = false
     var finishIssue: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -105,25 +106,28 @@ struct HikingSavedActivityView: View {
                         .clipShape(.rect(cornerRadius: 24 * detailFraction))
                         .padding(.horizontal, 16 * detailFraction)
                         .padding(.top, expanded ? safe.top * shrink : 0)
-                    VStack(alignment: .leading, spacing: 16) {
-                        headline
-                        keyMetrics
-                        crewCard
-                        HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
-                        photoStrip
-                        publicationCard
-                        DisclosureGroup(isExpanded: $showDetails) {
-                            VStack(alignment: .leading, spacing: 16) {
-                                activityData
-                            }.padding(.vertical, 14)
-                        } label: {
-                            Label(L10n.ui("更多活动数据"), systemImage: "chart.xyaxis.line").foregroundStyle(.primary).frame(minHeight: 44)
+                    // Detail controls and photo grids are offscreen throughout full-screen playback.
+                    if !expanded || collapsing {
+                        VStack(alignment: .leading, spacing: 16) {
+                            headline
+                            keyMetrics
+                            crewCard
+                            HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
+                            photoStrip
+                            if !localPreview { publicationCard }
+                            DisclosureGroup(isExpanded: $showDetails) {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    activityData
+                                }.padding(.vertical, 14)
+                            } label: {
+                                Label(L10n.ui("更多活动数据"), systemImage: "chart.xyaxis.line").foregroundStyle(.primary).frame(minHeight: 44)
+                            }
                         }
+                        .padding(.horizontal, 18).padding(.vertical, 14)
+                        .opacity(detailsHidden ? 0 : 1)
+                        .allowsHitTesting(!detailsHidden)
+                        .accessibilityHidden(detailsHidden)
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 14)
-                    .opacity(detailsHidden ? 0 : 1)
-                    .allowsHitTesting(!detailsHidden)
-                    .accessibilityHidden(detailsHidden)
                 }
             }
             .ignoresSafeArea(.container, edges: expanded ? .vertical : [])
@@ -147,7 +151,12 @@ struct HikingSavedActivityView: View {
             if expanded { replayDone = true }
         }
         .onChange(of: crew?.peers.map(\.id)) {
-            guard let story else { return }
+            guard let story else {
+                if autoReplay && replayRun == 0 && expanded && ownTrack != nil {
+                    self.story = makeStory()
+                }
+                return
+            }
             let ids = Set(crew?.peers.map(\.id) ?? [])
             if story.tracks.dropFirst().contains(where: { !ids.contains($0.id) }) {
                 self.story = nil
@@ -171,7 +180,7 @@ struct HikingSavedActivityView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    if record.pointCount > 1 {
+                    if !localPreview, record.pointCount > 1 {
                         NavigationLink {
                             ActivityRouteBuilder(session: session, record: record, openRecording: onOpenRecording)
                         } label: { Label(L10n.ui("生成或查看线路"), systemImage: "map") }
@@ -255,7 +264,7 @@ struct HikingSavedActivityView: View {
             waypoints = session.waypoints(for: record)
             mapSamples = (try? session.store?.mapSamples(for: record.id)) ?? []
             signalGaps = mapSamples.filter { $0.first?.segmentReason == "signal_recovered" }.count
-            loadReview()
+            loadReview(initial: true)
             publishedReference = try? session.store?.readPublishedReference(for: record.id)
             if autoReplay && !expanded { replayDone = true }
             let sync = crew ?? bindCrew()
@@ -338,7 +347,7 @@ struct HikingSavedActivityView: View {
             .sheet(isPresented: $mapPanel) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if segments.contains(where: { $0.count >= 2 }) {
+                        if !localPreview, segments.contains(where: { $0.count >= 2 }) {
                             Button(session.canResume ? L10n.ui("沿此路线走") : L10n.ui("再走一次")) {
                                 session.selectReference(record)
                                 guard session.referenceRecordID == record.id else {
@@ -404,12 +413,14 @@ struct HikingSavedActivityView: View {
         }
     }
 
-    private func loadReview() {
+    private func loadReview() { loadReview(initial: false) }
+
+    private func loadReview(initial: Bool) {
         do {
             review = try session.review(for: record)
             albumValue = try session.album(for: record).applying(to: HikingReview())
             readError = nil
-            prepareSource(reset: source == nil)
+            if !initial || source == nil { prepareSource(reset: source == nil) }
         } catch { readError = error.localizedDescription }
     }
 

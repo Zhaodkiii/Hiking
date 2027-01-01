@@ -1,6 +1,42 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "仅实时共享": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live sharing only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅实时共享"
+          }
+        }
+      }
+    },
+    "结束后一起回放？": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replay this hike together?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束后一起回放？"
+          }
+        }
+      }
+    },
     "所选线路已变更，请重新确认后跟随。": {
       "generatesSymbol": false,
       "extractionState": "manual",

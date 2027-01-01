@@ -15,7 +15,17 @@ struct HikingCompletionFlow: View {
 
     var body: some View {
         NavigationStack {
-            savedDetail
+            Group {
+                #if DEBUG
+                if HikingDebugImport.shared.session?.records.first?.id == record.id {
+                    DebugHikeDetail(close: onDone, autoReplay: true)
+                } else {
+                    savedDetail
+                }
+                #else
+                savedDetail
+                #endif
+            }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(L10n.ui("完成"), action: onDone).accessibilityIdentifier("completed.done")

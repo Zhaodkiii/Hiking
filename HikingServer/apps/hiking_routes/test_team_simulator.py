@@ -192,6 +192,9 @@ class TeamTests(LiveServerTestCase):
             "https://oss.example/upload"
         )
         c = self.toggle(enabled=True, mode="follow")
+        version = self.plan.route_version
+        version.elevation_profile = [[{"distance_m": 0, "altitude_m": 75}, {"distance_m": 3100, "altitude_m": 385}]]
+        version.save(update_fields=["elevation_profile"])
         actor = identity(c, "0")
         members = reconcile(c, [actor])
         scene = TeamScene(c, self.api, plan_trail(self.plan), members)
@@ -201,6 +204,8 @@ class TeamTests(LiveServerTestCase):
         scene.update(w, 1)
         self.assertEqual(len(w.events), 3)
         self.assertEqual(len(w.uploaded), 2)
+        self.assertEqual(w.points[0]["altitude_m"], 75)
+        self.assertAlmostEqual(w.points[-1]["altitude_m"], 75 + w.metres * 0.1)
         self.client.force_authenticate(self.a)
         url = "/api/v1/hiking/live/" + w.leases["team"]["session_id"] + "/"
         self.assertEqual(self.client.get(url).json()["data"]["summary"]["photos"], 2)
@@ -244,3 +249,72 @@ class TeamTests(LiveServerTestCase):
         self.assertEqual(w.metres, scene.trail.length)
         self.assertEqual(len(w.events), 7)
         cleanup(c, self.api)
+
+    @patch("hiking_records.storage.bucket_for_upload")
+    @patch("hiking_records.live.bucket_for_upload")
+    @patch("common.oss_direct.worker_bucket")
+    def test_ios_completion_bridge(self, worker, live, storage):
+        """Opt-in HTTP bridge to HikingReplayTests.testCrewCompletionWithSimulator."""
+        import json
+        import os
+        import time
+        from pathlib import Path
+
+        from hiking_records.models import CrewReplay
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        if not os.environ.get("HIKING_CREW_SIM_CACHE"):
+            self.skipTest("Requires an iOS simulator test host")
+        path = Path(os.environ["HIKING_CREW_SIM_CACHE"]) / "crew-loopback.json"
+        route = json.loads(Path(os.environ["HIKING_CREW_ROUTE"]).read_text())
+        live.return_value.sign_url.return_value = (
+            storage.return_value.sign_url.return_value
+        ) = "https://oss.example/upload"
+        self.plan.max_people = 6
+        self.plan.save()
+        version = self.plan.route_version
+        version.geometry = {"type": "MultiLineString", "coordinates": [route]}
+        version.save()
+        config = self.toggle(enabled=True, mode="follow")
+        actors = [identity(config, str(i)) for i in range(4)]
+        scene = TeamScene(
+            config, self.api, plan_trail(self.plan), reconcile(config, actors)
+        )
+        scene.refresh_members()
+        self.assertEqual(len(scene.walkers), 4)
+        leader = CrewReplay.objects.filter(activity__owner=self.a)
+        self.addCleanup(path.unlink, missing_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "endpoint": self.live_server_url.replace("localhost", "127.0.0.1"),
+                    "token": str(AccessToken.for_user(self.a)),
+                    "plan": str(self.plan.uuid),
+                    "route": route[: int(len(route) * 0.43)],
+                }
+            )
+        )
+        for _ in range(900):
+            if leader.exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue(leader.exists())
+        start = now()
+        for fraction in [0, 0.20, 0.43]:
+            stamp = start + timedelta(seconds=fraction * 10)
+            time.sleep(max(0, (stamp - now()).total_seconds()))
+            scene.set_leader(scene.trail.length * fraction)
+            with patch("simulator.playback.now", return_value=stamp):
+                for w in scene.walkers:
+                    scene.update(w, fraction * 450)
+        for _ in range(200):
+            if leader.filter(finished=True).exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue(leader.filter(finished=True, sample_count__gt=1).exists())
+        time.sleep(3)
+        scene.leader_finished = True
+        for w in scene.walkers:
+            scene.update(w, 200)
+        self.assertEqual(CrewReplay.objects.filter(finished=True).count(), 5)
+        time.sleep(10)

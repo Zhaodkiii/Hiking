@@ -38,14 +38,15 @@ struct RecordingTeamHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task(id: runtime.destinationAPI.accountID) {
+            .task(id: recording.usingTestTrack ? nil : runtime.destinationAPI.accountID) {
+                guard !recording.usingTestTrack else { return }
                 live.team.bind(runtime)
                 live.team.updateLocation(recording.location)
                 live.team.startMonitoring()
             }
-            .task(id: scene == .active && recording.canResume
+            .task(id: !recording.usingTestTrack && scene == .active && recording.canResume
                 ? runtime.destinationAPI.accountID.map { "\($0)-\(recording.liveRecordID ?? "")-\(recording.phase)" } : nil) {
-                guard scene == .active, recording.canResume else { return }
+                guard !recording.usingTestTrack, scene == .active, recording.canResume else { return }
                 await live.autoEnter(recording: recording, runtime: runtime)
             }
             .task(id: shareTeamID) {
@@ -223,6 +224,9 @@ struct RecordingTakeoverAlert: ViewModifier {
     func body(content: Content) -> some View {
         let ready = available && !live.presenting && !live.chatTransitionActive
         let pending = ready ? live.takeoverTeam : nil
+        let sync = ready && pending == nil && live.team.sharing && recording.broadcast.isTeam
+            ? recording.recordingCrew : nil
+        let plan = sync?.grant == nil && sync?.declined == false ? live.team.team?.id : nil
         content.alert(L10n.ui("在此设备共享"), isPresented: Binding(
             get: { pending != nil },
             set: { if !$0 && pending == live.takeoverTeam { live.takeoverTeam = nil } }
@@ -233,6 +237,18 @@ struct RecordingTakeoverAlert: ViewModifier {
             }
         } message: { _ in
             Text(L10n.ui("接管后，另一台设备将停止队内共享。"))
+        }
+        .alert(L10n.ui("结束后一起回放？"), isPresented: Binding(
+            get: { plan != nil }, set: { _ in }
+        ), presenting: plan) { id in
+            Button(L10n.ui("允许本次同行回放")) {
+                guard live.team.team?.id == id, recording.recordingCrew === sync,
+                      live.team.sharing, recording.broadcast.isTeam else { return }
+                sync?.enable(plan: id, look: TrailLook.local(runtime.destinationAPI))
+            }.accessibilityIdentifier("crew.accept")
+            Button(L10n.ui("仅实时共享"), role: .cancel) { sync?.decline() }
+        } message: { _ in
+            Text(L10n.ui("开启后，参与回放的队员可在 7 天内查看此后的轨迹、标记和装扮。照片另选，可随时撤回。"))
         }
     }
 }

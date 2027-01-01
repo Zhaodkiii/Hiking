@@ -92,11 +92,13 @@ def plan_trail(plan):
     choice = TeamRecommendation.objects.filter(plan=plan).first()
     if choice and choice.private_id:
         title, geometry = choice.title, choice.snapshot["geometry"]
+        profile = choice.snapshot.get("elevation_profile")
     else:
         version = team_routes.resolve(pk=team_routes.public_id(plan, choice))
         if not version:
             return None
         title, geometry = version.title, version.geometry
+        profile = version.elevation_profile
         if isinstance(geometry, PublicTrace):
             # The database only stores a simplified preview for mobile publications.
             ref = route_reference(version)
@@ -105,7 +107,7 @@ def plan_trail(plan):
             geometry = load(ref)
     legs = [Trail(title, LineString([p[:2] for p in leg])) for leg in geometry["coordinates"] if len(leg) > 1]
     legs = [leg for leg in legs if leg.length > 0]
-    return PlaybackTrail(legs) if legs else None
+    return PlaybackTrail(legs, profile) if legs else None
 
 
 class TeamScene(Scene):

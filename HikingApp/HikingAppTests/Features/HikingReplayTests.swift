@@ -725,3 +725,264 @@ extension HikingReplayTests {
         }
     }
 }
+
+extension HikingReplayTests {
+    @MainActor func testCrewCompletionWithSimulator() async throws {
+        struct Fixture: Decodable {
+            let endpoint: URL
+            let token, plan: String
+            let route: [[Double]]
+        }
+        let descriptor = URL.cachesDirectory.appendingPathComponent("crew-loopback.json")
+        guard FileManager.default.fileExists(atPath: descriptor.path) else {
+            throw XCTSkip("Requires the isolated team simulator bridge")
+        }
+        let data = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: descriptor))
+        try FileManager.default.removeItem(at: descriptor)
+        guard ["localhost","127.0.0.1"].contains(data.endpoint.host) else { throw HikingOSSFileError.badResponse }
+        let claims = try JWTExpParser.parseClaims(data.token)
+        let owner = try XCTUnwrap(claims.accountID)
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: data.endpoint,
+                                     keychainService: UUID().uuidString)
+        await auth.setTokens(.init(accessToken: data.token, refreshToken: "", expiresAt: claims.expDate, tokenType: "Bearer"))
+        defer { Task { await auth.clearTokens() } }
+        let api = HikingOSSBackend(baseURL: data.endpoint, accountID: owner, tokens: auth)
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock {
+            try await Task.sleep(for: .milliseconds(400))
+            try? FileManager.default.removeItem(at: root)
+        }
+        let store = try HikingTrackStore(directory: root)
+        store.setCloudVisibility(owner: owner)
+        let hike = HikingTrackHeader(activity: "徒步", seconds: 190, distance: 9910)
+        try store.save(hike)
+        let session = HikingRecordingSession(storeDirectory: root, initialOwner: owner)
+        let files = HikingOSSFiles(api: api, sourceAccount: { owner })
+        session.broadcast.context = HikingOSSContext(accountID: owner, files: files, api: api, sourceAccount: { owner })
+        let sync = try XCTUnwrap(session.recordingCrew)
+        defer { UserDefaults.standard.removeObject(forKey: "crew.v1.\(api.baseURL.absoluteString).\(owner).\(sync.id)") }
+        sync.enable(plan: data.plan, look: TrailLook())
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let host = UIHostingController(rootView: AnyView(NavigationStack { Text("武功山反穿") }))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        for _ in 0..<80 {
+            try await Task.sleep(for: .milliseconds(250))
+            sync.fetch()
+            if sync.peers.count == 4 && sync.peers.allSatisfy({ $0.version >= 3 }) { break }
+        }
+        XCTAssertEqual(sync.peers.count, 4)
+        XCTAssertTrue(sync.peers.allSatisfy { !$0.finished && $0.version >= 3 })
+        let start = try XCTUnwrap(sync.peers.first?.start)
+        let duration = try XCTUnwrap(sync.peers.first?.end) - start
+        try store.execute("BEGIN")
+        for (i,p) in data.route.enumerated() {
+            let stamp = start + duration * Double(i) / Double(data.route.count-1)
+            try store.execute("INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc) VALUES(?,0,?,?,?,850,5,3)",
+                              [.text(hike.id), .number(stamp), .number(p[1]), .number(p[0])])
+        }
+        try store.execute("COMMIT")
+        sync.warmup()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertNotNil(sync.prepared)
+        let begin = Date()
+        let saved = try XCTUnwrap(session.finish())
+        let destination = DestinationAPI(baseURL: data.endpoint, accountID: owner, tokens: auth)
+        let flow = HikingCompletionFlow(session: session, record: saved, onOpenRecording: {}, onDone: {})
+        host.rootView = AnyView(flow.environment(\.destinationAPI, destination).environment(\.scenePhase,.active))
+        func find(_ view: UIView) -> CrewCanvas? {
+            if let map = view as? CrewCanvas { return map }
+            return view.subviews.compactMap(find).first
+        }
+        for _ in 0..<60 where find(host.view) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let map = try XCTUnwrap(find(host.view))
+        let delay = Date().timeIntervalSince(begin)
+        XCTAssertLessThan(delay, 1.5)
+        XCTAssertEqual(map.subviews.compactMap { $0 as? ReplayRouteInk }.count, 5)
+        let metrics = XCTAttachment(string: "Finish to CrewCanvas: \(delay)s, peers: \(sync.peers.count)")
+        metrics.lifetime = .keepAlways
+        add(metrics)
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertGreaterThan(map.subviews.compactMap { $0 as? HikingReplayWalker }.filter { !$0.isHidden }.count, 1)
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = "Crew-Wugong"
+        shot.lifetime = .keepAlways
+        add(shot)
+        for _ in 0..<35 where sync.peers.contains(where: { !$0.finished }) {
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        XCTAssertEqual(sync.peers.filter(\.finished).count, 4)
+        host.rootView = AnyView(EmptyView())
+        sync.invalidate()
+        try await Task.sleep(for: .milliseconds(200))
+    }
+}
+
+extension HikingReplayTests {
+    func testCrewSQLiteDeltaAndRevocation() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = CrewReplayCache.shared
+        let id = UUID()
+        let initial = CrewPage.Item(id: id, name: "A", look: TrailLook(), version: 1, finished: false,
+                                    points: [[1,27,114,0,0],[2,27,114.0001,10,0]], markers: [])
+        let expiry = Date().timeIntervalSince1970 + 300
+        try await cache.save(root, "a", items: [initial], expires: expiry)
+        let other = try await cache.load(root, "b")
+        XCTAssertTrue(other.isEmpty)
+        let stored = try await cache.load(root, "a")
+        let delta = CrewPage.Item(id: id, name: "A", look: initial.look, version: 2, finished: true,
+                                  points: [[3,27,114.0002,20,0]], base: 1, markers: [])
+        let response = CrewPage(active: true, look: nil, items: [delta])
+        XCTAssertThrowsError(try CrewPage.merge(response, into: [], tracks: []))
+        let (rows,tracks) = try CrewPage.merge(response, into: stored, tracks: [])
+        XCTAssertEqual(tracks.first?.fixes.count, 3)
+        XCTAssertTrue(tracks.first?.finished == true)
+        try await cache.save(root, "a", items: rows, expires: expiry)
+        let merged = try await cache.load(root, "a")
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.points?.count, 3)
+        let revoked = CrewPage(active: false, look: nil, items: [])
+        let cleared = try CrewPage.merge(revoked, into: merged, tracks: tracks)
+        XCTAssertTrue(cleared.1.isEmpty)
+        try await cache.save(root, "a", items: cleared.0, expires: expiry)
+        let empty = try await cache.load(root, "a")
+        XCTAssertTrue(empty.isEmpty)
+        try await cache.save(root, "a", items: [initial], expires: 1)
+        let expired = try await cache.load(root, "a")
+        XCTAssertTrue(expired.isEmpty)
+    }
+}
+
+#if targetEnvironment(simulator)
+extension HikingReplayTests {
+    @MainActor func testThreeDeviceRecording() async throws {
+        struct Fixture: Decodable {
+            let endpoint: URL
+            let token, plan: String
+            let slot: Int
+        }
+        let descriptor = URL.cachesDirectory.appendingPathComponent("crew-device.json")
+        guard FileManager.default.fileExists(atPath: descriptor.path) else {
+            throw XCTSkip("Requires three paired simulator devices")
+        }
+        let data = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: descriptor))
+        try FileManager.default.removeItem(at: descriptor)
+        guard ["localhost","127.0.0.1"].contains(data.endpoint.host) else { throw HikingOSSFileError.badResponse }
+        let claims = try JWTExpParser.parseClaims(data.token)
+        let owner = try XCTUnwrap(claims.accountID)
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: data.endpoint,
+                                     keychainService: UUID().uuidString)
+        await auth.setTokens(.init(accessToken: data.token, refreshToken: "", expiresAt: claims.expDate, tokenType: "Bearer"))
+        defer { Task { await auth.clearTokens() } }
+        let api = HikingOSSBackend(baseURL: data.endpoint, accountID: owner, tokens: auth)
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock {
+            try await Task.sleep(for: .milliseconds(400))
+            try? FileManager.default.removeItem(at: root)
+        }
+        let session = HikingRecordingSession(storeDirectory: root, initialOwner: owner)
+        let store = try XCTUnwrap(session.store)
+        try store.activateSyncOwner(owner, includeExisting: false)
+        let files = HikingOSSFiles(api: api, sourceAccount: { owner })
+        let context = HikingOSSContext(accountID: owner, files: files, api: api, sourceAccount: { owner })
+        session.broadcast.context = context
+        let uploader = HikingPhotoUploader(context: context, store: store, canSyncAll: { true },
+            wifiOnly: { false }, changed: {}, wake: {}, completed: {})
+        defer { uploader.stop() }
+        session.livePhotoDidSave = { uploader.drain() }
+        session.start()
+        let sync = try XCTUnwrap(session.recordingCrew, session.locationMessage ?? "No recording")
+        defer { UserDefaults.standard.removeObject(forKey: "crew.v1.\(api.baseURL.absoluteString).\(owner).\(sync.id)") }
+        sync.enable(plan: data.plan, look: TrailLook(coat: data.slot, style: data.slot))
+        sync.includePhotos(true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let host = UIHostingController(rootView: AnyView(NavigationStack { Text("武功山反穿") }))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        for second in 1...(83 + 4 * data.slot) {
+            try await Task.sleep(for: .seconds(1))
+            if second == 15 + 9 * data.slot {
+                let fix = try XCTUnwrap(session.location)
+                XCTAssertLessThan(abs(fix.coordinate.latitude - 27.5), 1)
+                let image = try XCTUnwrap(UIImage(named: "HikingHomeHero"))
+                try session.addWaypoint(title: "山脊", note: "", symbol: "camera", location: fix,
+                                        photo: XCTUnwrap(image.jpegData(compressionQuality: 0.75)))
+            }
+            if second == 34 {
+                try session.addWaypoint(title: "观景点", note: "", symbol: "flag", location: XCTUnwrap(session.location), photo: nil)
+            }
+        }
+        XCTAssertGreaterThan(session.pointCount, 5)
+        let photos = try store.photoTransfers(owner: owner, activity: sync.localID)
+        XCTAssertEqual(photos.compactMap(\.remoteID).count, 1)
+        session.pause()
+        sync.warmup()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertNotNil(sync.prepared)
+        XCTAssertEqual(sync.peers.count, 2)
+        XCTAssertTrue(sync.peers.allSatisfy { $0.markers.count == 2 })
+        let begin = Date()
+        let saved = try XCTUnwrap(session.finish())
+        let destination = DestinationAPI(baseURL: data.endpoint, accountID: owner, tokens: auth)
+        let flow = HikingCompletionFlow(session: session, record: saved, onOpenRecording: {}, onDone: {})
+        host.rootView = AnyView(flow.environment(\.destinationAPI, destination).environment(\.scenePhase,.active))
+        func find(_ view: UIView) -> CrewCanvas? {
+            if let map = view as? CrewCanvas { return map }
+            return view.subviews.compactMap(find).first
+        }
+        for _ in 0..<60 where find(host.view) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let map = try XCTUnwrap(find(host.view))
+        let delay = Date().timeIntervalSince(begin)
+        XCTAssertLessThan(delay, 1.5)
+        XCTAssertEqual(map.subviews.compactMap { $0 as? ReplayRouteInk }.count, 3)
+        print("CREW_METRICS", owner, sync.id, saved.pointCount, delay, sync.peers.count)
+        let metrics = XCTAttachment(string: "Finish to CrewCanvas: \(delay)s, peers: \(sync.peers.count)")
+        metrics.lifetime = .keepAlways
+        add(metrics)
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertGreaterThan(map.subviews.compactMap { $0 as? HikingReplayWalker }.filter { !$0.isHidden }.count, 1)
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = "Crew-Wugong"
+        shot.lifetime = .keepAlways
+        add(shot)
+        try image.pngData()?.write(to: URL.cachesDirectory.appendingPathComponent("crew-evidence.png"))
+        for _ in 0..<20 where sync.peers.filter(\.finished).count != 2 {
+            try await Task.sleep(for: .seconds(1))
+            sync.fetch()
+        }
+        XCTAssertEqual(sync.peers.filter(\.finished).count, 2)
+        XCTAssertEqual(sync.grant?.synced, true)
+        try await Task.sleep(for: .seconds(20))
+        host.rootView = AnyView(EmptyView())
+        sync.invalidate()
+        try await Task.sleep(for: .milliseconds(200))
+    }
+}
+
+#endif
+
+extension HikingReplayTests {
+    @MainActor func testLoadsOnlySelectedPhotoNearItsBeat() throws {
+        let owner = UUID(), selected = UUID()
+        let marker = CrewMarker(title: "山顶", time: 1050, lat: 27, lon: 114, photos: [selected, UUID()], group: false)
+        let track = try XCTUnwrap(CrewTrack(item: .init(id: owner, name: "A", look: TrailLook(),
+            version: 1, finished: true, points: [[1000,27,114,0,0],[1100,27,114.003,100,0]], markers: [marker])))
+        let story = CrewTimeline(tracks: [track])
+        let beat = try XCTUnwrap(story.beats.first)
+        XCTAssertNil(story.photoToLoad(at: 0))
+        XCTAssertEqual(story.photoToLoad(at: beat.at - 1), .init(owner: owner, id: selected))
+        XCTAssertNil(story.photoToLoad(at: beat.at + beat.hold + 0.1))
+    }
+}

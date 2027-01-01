@@ -315,4 +315,7 @@ struct HikingPublishedReference: Codable {
     let title: String
     let geometry: HikingGeometry
     var markers: [HikingReferenceMarker]? = nil
+    #if DEBUG
+    var elevationProfile: [[HikingPublishedRoute.ElevationSample]]? = nil
+    #endif
 }

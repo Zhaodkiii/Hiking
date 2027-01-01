@@ -5,12 +5,14 @@ import Combine
 #if DEBUG
 extension EnvironmentValues {
     @Entry var debugTrailSession: HikingRecordingSession? = nil
+    @Entry var debugHikePicker: Binding<Bool> = .constant(false)
 }
 #endif
 
 struct HikingMapSurface: View {
     #if DEBUG
     @Environment(\.debugTrailSession) private var debugSession
+    @Environment(\.debugHikePicker) private var debugPicker
     #endif
     let isActive: Bool
     let isPaused: Bool
@@ -175,9 +177,10 @@ struct HikingMapSurface: View {
                                 .accessibilityIdentifier("recording.close")
                             #if DEBUG
                             if isActive && !isPaused && !editingComment {
-                                if let debugSession, let team = debugSession.liveInteraction.team.team,
-                                   team.isLeader, team.routeVersionId != nil {
+                                if let debugSession, debugSession.debugTeamRouteVersion != nil {
                                     DebugTrailMenu(session: debugSession)
+                                } else if debugSession?.debugTargetID != nil && previewID == nil {
+                                    DebugMapImportButton(picking: debugPicker)
                                 }
                             }
                             #endif
@@ -1315,3 +1318,32 @@ nonisolated private final class RouteDirectionPin: MKPointAnnotation {
         return pins
     }
 }
+
+#if DEBUG
+private struct DebugMapImportButton: View {
+    @Binding var picking: Bool
+
+    var body: some View {
+        let busy = HikingDebugImport.shared.busy
+        Button { picking = true } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    icon(busy)
+                    Text(busy ? "导入中" : "导入").font(.subheadline.weight(.medium))
+                }.fixedSize().padding(.horizontal, 12)
+                icon(busy).frame(width: 44)
+            }
+            .frame(height: 44)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .disabled(busy)
+        .accessibilityLabel(busy ? "正在导入测试行程" : "导入测试行程")
+        .accessibilityHint("用文件替换本次记录的轨迹和标记")
+        .accessibilityIdentifier("recording.debugImport")
+    }
+
+    @ViewBuilder private func icon(_ busy: Bool) -> some View {
+        if busy { ProgressView() } else { Image(systemName: "square.and.arrow.down") }
+    }
+}
+#endif

@@ -63,7 +63,7 @@ class Update(serializers.Serializer):
     session = serializers.UUIDField(required=False)
     team_session = serializers.UUIDField(required=False)
     track = Blob(required=False)
-    markers = Blob()
+    markers = Blob(required=False)
     receipt = serializers.CharField(required=False, max_length=2048)
     summary = Summary(required=False)
 
@@ -125,6 +125,8 @@ class LiveWrite(PrivateJSONView):
         ):
             raise APIError("ACTIVITY_UNAVAILABLE", status_code=409)
         blobs = {k: body[k] for k in FILES if k in body}
+        if not blobs:
+            raise APIError("INVALID_ARGUMENT", status_code=400)
         proof = [str(activity_id), str(sid), blobs]
         if team_sid:
             proof.append(str(team_sid))

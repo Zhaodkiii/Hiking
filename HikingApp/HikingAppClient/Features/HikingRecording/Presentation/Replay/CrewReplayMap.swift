@@ -1,3 +1,4 @@
+import SceneKit
 import MapKit
 import SwiftUI
 
@@ -28,8 +29,21 @@ final class CrewCanvas: MKMapView {
             tag.accessibilityLabel = track.name
         }
     }
-    private let players: [Player]
-    private let timeline: CrewTimeline
+    private var players = [Player]()
+    private var timeline: CrewTimeline?
+    private var staged = [UUID:HikingReplayWalker]()
+    func prime(_ mine: CrewTrack) {
+        frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extent = ReplayRouteInk(path: mine.path).extent
+        if !extent.isNull { setVisibleMapRect(fitted(extent), animated: false) }
+        layoutIfNeeded()
+    }
+    func stage(_ track: CrewTrack) {
+        let actor = HikingReplayWalker(look: track.look)
+        actor.frame = CGRect(x: 0, y: 0, width: 70, height: 70)
+        if let scene = actor.scene { actor.prepare([scene], completionHandler: nil) }
+        staged[track.id] = actor
+    }
     private let marks = UIView()
     private var flags = [(CrewMarker, UILabel)]()
     private var target: MKMapRect?
@@ -38,9 +52,7 @@ final class CrewCanvas: MKMapView {
     private var lastSize = CGSize.zero
     var select: ((UUID) -> Void)?
 
-    init(_ timeline: CrewTimeline) {
-        self.timeline = timeline
-        players = timeline.tracks.enumerated().map { Player($1, index: $0) }
+    init(_ timeline: CrewTimeline?) {
         super.init(frame: .zero)
         isRotateEnabled = false
         isScrollEnabled = false
@@ -50,6 +62,14 @@ final class CrewCanvas: MKMapView {
         let config = MKStandardMapConfiguration(elevationStyle: .flat)
         config.pointOfInterestFilter = .excludingAll
         preferredConfiguration = config
+        if let timeline { install(timeline) }
+    }
+
+    func install(_ timeline: CrewTimeline) {
+        self.timeline = timeline
+        players = timeline.tracks.enumerated().map { Player($1, index: $0) }
+        let ids = Set(timeline.tracks.map(\.id))
+        staged = staged.filter { ids.contains($0.key) }
         full = players.first?.ink.extent ?? .null
         for player in players {
             addSubview(player.ink)
@@ -84,7 +104,7 @@ final class CrewCanvas: MKMapView {
     }
 
     func render(_ elapsed: Double, focus: UUID?) {
-        guard bounds.width > 0, bounds.height > 0, !full.isNull else { return }
+        guard let timeline, bounds.width > 0, bounds.height > 0, !full.isNull else { return }
         let dt = min(0.08, max(0, elapsed - previous))
         previous = elapsed
         let frame = timeline.frame(elapsed)
@@ -142,9 +162,13 @@ final class CrewCanvas: MKMapView {
             face.frame = CGRect(x: pt.x - 16, y: pt.y - 14, width: 36, height: 24)
         }
         let visible = players.filter { $0.state.visible }
-        let order = visible.sorted { ($0.track.id == focus || $0.track.id == frame.event?.owner) &&
-                                    !($1.track.id == focus || $1.track.id == frame.event?.owner) }
+        func priority(_ player: Player) -> Int {
+            if player.track.id == focus { return 0 }
+            return player.track.id == frame.event?.owner ? 1 : 2
+        }
+        let order = visible.sorted { priority($0) < priority($1) }
         var places = [CGPoint]()
+        var reserved = [CGFloat]()
         var tags = [UIButton]()
         var counts = [Int:Int]()
         for (index,p) in order.enumerated() {
@@ -160,32 +184,39 @@ final class CrewCanvas: MKMapView {
                 tags[group].setTitle("×\(counts[group] ?? 2)", for: .normal)
                 continue
             }
-            for shift in [0.0, -42, 42, -84, 84, 126, -126] {
+            // Reserve the target, not the animated position, to avoid switching lanes each frame.
+            for shift in [0.0, -50, 50, -100, 100, 150, -150] {
                 let x = anchor.x + motion.offset.dx + shift
                 if x > 20, x < bounds.width - 20,
-                   !places.contains(where: { abs($0.x - x) < 38 && abs($0.y - foot.y) < 54 }) {
+                   !places.indices.contains(where: { abs(reserved[$0] - x) < 45 && abs(places[$0].y - foot.y) < 62 }) {
                     foot.x = x
                     break
                 }
             }
+            reserved.append(foot.x)
             let natural = anchor.x + motion.offset.dx
             p.offset += (foot.x - natural - p.offset) * (1 - exp(-dt / 0.12))
             foot.x = natural + p.offset
             places.append(foot)
             tags.append(p.tag)
             p.tag.isHidden = false
-            p.tag.setTitle(" \(p.track.name.prefix(5)) ", for: .normal)
+            let limit = visible.count > 3 ? 3 : 5
+            p.tag.setTitle(" \(p.track.name.prefix(limit)) ", for: .normal)
             p.tag.sizeToFit()
             let hero = index < 6
             p.tag.bounds.size = CGSize(width: max(40,p.tag.bounds.width+6), height: 23)
             p.tag.center = CGPoint(x: foot.x, y: foot.y - (hero ? 67 : 12))
+            if tags.dropLast().contains(where: { !$0.isHidden && $0.frame.intersects(p.tag.frame) }) {
+                p.tag.center.y -= 25
+            }
+            p.tag.layer.zPosition = p.track.id == focus ? 2 : 1
             guard hero else { continue }
             if p.actor == nil {
                 if let donor = players.first(where: { other in other.actor != nil && other.actor?.isHidden == true && !order.prefix(6).contains(where: { candidate in candidate === other }) }) {
                     donor.actor?.removeFromSuperview()
                     donor.actor = nil
                 }
-                let actor = HikingReplayWalker(look: p.track.look)
+                let actor = staged.removeValue(forKey: p.track.id) ?? HikingReplayWalker(look: p.track.look)
                 insertSubview(actor, belowSubview: p.tag)
                 actor.layer.shadowOpacity = 0.24
                 actor.layer.shadowRadius = 2
@@ -213,10 +244,11 @@ final class CrewCanvas: MKMapView {
 
 struct CrewReplayMap: UIViewRepresentable {
     let timeline: CrewTimeline
+    let sync: CrewReplaySync
     let elapsed: Double
     let focus: UUID?
     let select: (UUID) -> Void
-    func makeUIView(context: Context) -> CrewCanvas { CrewCanvas(timeline) }
+    func makeUIView(context: Context) -> CrewCanvas { sync.takeMap(timeline) }
     func updateUIView(_ view: CrewCanvas, context: Context) {
         view.select = select
         view.render(elapsed, focus: focus)

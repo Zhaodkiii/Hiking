@@ -110,6 +110,10 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
     }
 
 
+    #if DEBUG
+    var debugMarkers: HikingDebugMarkers?
+    #endif
+
     func decode(_ bytes: Data) throws -> HikingGPXDocument {
         guard let xml = String(data: bytes, encoding: .utf8), !xml.utf8.contains(0),
               !xml.localizedCaseInsensitiveContains("<!DOCTYPE"), !xml.localizedCaseInsensitiveContains("<!ENTITY") else {
@@ -135,6 +139,9 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
             parser.abortParsing()
             return
         }
+        #if DEBUG
+        debugMarkers?.start(element, attributes: attributes)
+        #endif
         stack.append(element)
         value = ""
         if element == "Placemark" { name = "" }
@@ -157,6 +164,9 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
         _ = stack.popLast()
+        #if DEBUG
+        debugMarkers?.end(element, parent: stack.last, value: value, count: doc.markers.count)
+        #endif
         defer { value = "" }
         do {
             switch (stack.last, element) {

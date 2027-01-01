@@ -82,8 +82,9 @@ class Mobile:
             "segments": [{"id": "segment-0", "start_reason": "start", "points": walker.points}],
         }
         live = []
+        ascent = 0
         if hasattr(walker, "events"):
-            from .events import archive, markers, send_crew
+            from .events import archive, elevation_stats, markers, send_crew
 
             track["segments"] = []
             from itertools import groupby
@@ -98,9 +99,10 @@ class Mobile:
                 )
             live, crew = markers(self, walker)
             send_crew(self, walker, crew)
+            ascent = elevation_stats(walker.points).get("ascent_m", 0)
+        track["markers"] = live
         files = {
             "track": gzip.compress(json.dumps(track).encode(), mtime=0),
-            "markers": json.dumps(live).encode(),
         }
         if getattr(walker, "finished", False):
             archive(self, walker, files["track"])
@@ -120,7 +122,8 @@ class Mobile:
             "status": "paused" if walker.paused else "recording",
             "distance": walker.metres,
             "seconds": int(walker.elapsed),
-            "ascent": 0,
+            "ascent": ascent,
+            "altitude": walker.points[-1].get("altitude_m"),
             "count": len(live),
             "photos": [file for marker in live for file in marker["photos"]],
             "route": walker.trail.title,

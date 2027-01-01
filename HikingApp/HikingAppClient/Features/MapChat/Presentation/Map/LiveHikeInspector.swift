@@ -128,8 +128,8 @@ final class LiveHikeInspector {
                 // Track, annotations and reference have independent lifetimes. Render
                 // each as soon as it arrives, without blocking on the largest file.
                 let files = response
-                async let marks = refreshMarkers(files.markers)
-                async let trace = refreshTrack(files.track, activity: id)
+                async let marks = refreshLegacyMarkers(files)
+                async let trace = refreshTrack(files.track, activity: id, bundled: files.markers == nil)
                 async let guide: Void = refreshReference(files.summary?.reference, api: api)
                 let (marksReady, trackReady, _) = await (marks, trace, guide)
                 try Task.checkCancellation()
@@ -150,14 +150,26 @@ final class LiveHikeInspector {
         }
     }
 
-    private func refreshTrack(_ file: LiveHikeResponse.File?, activity: UUID) async -> Bool {
-        guard let file, trackHash != file.sha else { return true }
+    private func refreshLegacyMarkers(_ files: LiveHikeResponse) async -> Bool {
+        if files.track != nil && files.markers == nil { return true }
+        return await refreshMarkers(files.markers)
+    }
+
+    private func refreshTrack(_ file: LiveHikeResponse.File?, activity: UUID, bundled: Bool) async -> Bool {
+        guard let file, trackHash != file.sha || (bundled && markerHash != file.sha) else { return true }
+        if bundled { markers = []; markerHash = nil; updatePins() }
         do {
             let temp = try await download(file)
             defer { try? FileManager.default.removeItem(at: temp) }
             let track = try await HikingRestoredTrack.open(temp, activityID: activity)
             let lines = await Self.lines(track, offline: offline)
             try Task.checkCancellation()
+            if bundled {
+                markers = try Self.validate(track.markers ?? [])
+                markerHash = file.sha
+                if !markers.contains(where: { $0.id == selected }) { selected = nil }
+                updatePins()
+            }
             draw(lines)
             trackHash = file.sha
             return true
@@ -217,6 +229,10 @@ final class LiveHikeInspector {
 
     @concurrent static func readMarkers(_ url: URL) async throws -> [LiveMarker] {
         let items = try JSONDecoder().decode([LiveMarker].self, from: Data(contentsOf: url))
+        return try validate(items)
+    }
+
+    nonisolated static func validate(_ items: [LiveMarker]) throws -> [LiveMarker] {
         guard items.count <= 10000, Set(items.map(\.id)).count == items.count,
               items.allSatisfy({ $0.photos.count <= 9 && CLLocationCoordinate2DIsValid(.init(latitude: $0.lat, longitude: $0.lon)) })
         else { throw HikingOSSFileError.corruptFile }

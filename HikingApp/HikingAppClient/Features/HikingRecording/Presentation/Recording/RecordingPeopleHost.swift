@@ -44,7 +44,7 @@ struct RecordingPeopleHost: ViewModifier {
     func body(content: Content) -> some View {
         let account = runtime.destinationAPI.accountID
         let enabled = !covered && !live.explicitlyOff && scene == .active && !runtime.offline && account != nil
-        let tracking = enabled && recording.phase == .recording &&
+        let tracking = enabled && !recording.usingTestTrack && recording.phase == .recording &&
             HikingMapTracking.allowed(recording.mapAuthorization)
         let people = tracking ? RecordingPeopleQuery(fix: live.discoveryFix) : nil
         content

@@ -10,12 +10,21 @@ struct DebugTrailPlayback {
     var breaks: Set<Int> = []
     let reference: String?
     var length: Double { distances.last ?? 0 }
+    typealias Sample = HikingPublishedRoute.ElevationSample
+    struct Fix {
+        let coordinate: CLLocationCoordinate2D
+        let altitude: Double?
+    }
+    private let profile: [[Sample]]
+    private let scale: Double
+    private let stops: [Double]
+    private var nextStop = 0
     var metres = 0.0
     var index = 1
     var speed: Int
     var progress: Double { metres / length }
 
-    init?(lines: [[CLLocationCoordinate2D]], reference: String?, speed: Int) {
+    init?(lines: [[CLLocationCoordinate2D]], reference: String?, speed: Int, profile: [[Sample]] = []) {
         var lengths: [Double] = []
         var selected: [CLLocationCoordinate2D] = []
         var boundaries: Set<Int> = []
@@ -30,6 +39,13 @@ struct DebugTrailPlayback {
             selected.append(contentsOf: line)
         }
         guard (lengths.last ?? 0) > 0 else { return nil }
+        self.profile = profile
+        // Align published distances with Core Location's geodesic length, allowing for rounding.
+        let total = lengths.last ?? 0
+        let end = profile.last?.last?.distanceM ?? 0
+        let ratio = end > 0 && abs(total - end) < total * 0.01 ? total / end : 1
+        scale = ratio
+        stops = profile.flatMap { $0.map { $0.distanceM * ratio } }.sorted()
         vertices = selected
         distances = lengths
         starts = boundaries
@@ -37,21 +53,48 @@ struct DebugTrailPlayback {
         self.speed = speed
     }
 
-    mutating func advance(seconds: Double) -> [CLLocationCoordinate2D] {
+    private func altitude(at distance: Double, starting: Bool = false) -> Double? {
+        let offset = distance / scale
+        for i in profile.indices {
+            let run = profile[starting ? profile.count - i - 1 : i]
+            guard let first = run.first, let last = run.last,
+                  offset >= first.distanceM - 0.001, offset <= last.distanceM + 0.001 else { continue }
+            if offset <= first.distanceM { return first.altitudeM }
+            guard let upper = run.firstIndex(where: { $0.distanceM >= offset }) else { return last.altitudeM }
+            let a = run[upper - 1], b = run[upper]
+            return a.altitudeM + (b.altitudeM - a.altitudeM) * (offset - a.distanceM) / (b.distanceM - a.distanceM)
+        }
+        return nil
+    }
+
+    mutating func advance(seconds: Double) -> [Fix] {
+        let before = metres
         metres = min(length, metres + max(0, seconds) * Double(speed))
         breaks = []
-        var path: [CLLocationCoordinate2D] = []
-        while index < vertices.count && distances[index] <= metres {
-            if starts.contains(index) { breaks.insert(path.count) }
-            path.append(vertices[index])
-            index += 1
-        }
-        if index < vertices.count && (path.isEmpty || metres > distances[index-1]) {
-            let t = (metres - distances[index-1]) / (distances[index] - distances[index-1])
-            let a = vertices[index-1], b = vertices[index]
-            path.append(.init(latitude: a.latitude + (b.latitude-a.latitude)*t,
-                              longitude: a.longitude + (b.longitude-a.longitude)*t))
-        }
+        var path: [Fix] = []
+        // Include profile peaks even when one accelerated tick crosses several of them.
+        var cursor = before
+        repeat {
+            while nextStop < stops.count, stops[nextStop] <= cursor { nextStop += 1 }
+            let stop = nextStop < stops.count ? stops[nextStop] : metres
+            let step = profile.isEmpty ? metres : cursor + 5
+            cursor = min(metres, stop, step)
+            var landed = false
+            while index < vertices.count && distances[index] <= cursor {
+                let starting = starts.contains(index)
+                if starting { breaks.insert(path.count) }
+                path.append(Fix(coordinate: vertices[index], altitude: altitude(at: distances[index], starting: starting)))
+                landed = distances[index] == cursor
+                index += 1
+            }
+            if index < vertices.count && !landed {
+                let t = (cursor - distances[index-1]) / (distances[index] - distances[index-1])
+                let a = vertices[index-1], b = vertices[index]
+                let point = CLLocationCoordinate2D(latitude: a.latitude + (b.latitude-a.latitude)*t,
+                                                   longitude: a.longitude + (b.longitude-a.longitude)*t)
+                path.append(Fix(coordinate: point, altitude: altitude(at: cursor)))
+            }
+        } while cursor < metres
         return path
     }
 }
@@ -63,7 +106,7 @@ struct DebugTrailMenu: View {
     @State private var failure: String?
 
     private func start(_ rate: Int) {
-        guard !preparing, let version = session.liveInteraction.team.team?.routeVersionId else { return }
+        guard !preparing, let version = session.debugTeamRouteVersion else { return }
         preparing = true
         Task { @MainActor in
             defer { preparing = false }
@@ -71,7 +114,13 @@ struct DebugTrailMenu: View {
                 if !session.canPlayTeamTrail {
                     try await session.liveInteraction.followTeamRoute(version, recording: session, api: runtime.destinationAPI)
                 }
-                session.playDebugTrail(speed: rate)
+                // References saved before elevation support only contain the geometry.
+                var profile = session.publishedReference?.elevationProfile
+                if profile == nil, session.debugPlayback == nil, session.liveInteraction.team.team?.teamOnly != true {
+                    profile = await runtime.destinationAPI.routePreview(versionID: version)?.elevationProfile
+                }
+                guard session.debugTeamRouteVersion == version else { throw ChatFailure.stale }
+                session.playDebugTrail(speed: rate, profile: profile)
             } catch { failure = error.localizedDescription }
         }
     }
@@ -80,7 +129,7 @@ struct DebugTrailMenu: View {
         Menu {
             if let run = session.debugPlayback {
                 Text("已走 \(Int(run.metres)) / \(Int(run.length)) m")
-                Text(session.liveInteraction.team.sharing ? "队内位置共享中" : "开启队内位置共享后队员可跟随")
+                Text(session.liveInteraction.team.sharing ? "队内位置共享中" : "开启队内共享后队友可看到你的位置")
             }
             ForEach([1, 5, 10, 30, 60], id: \.self) { rate in
                 Button("沿线路模拟 · \(rate)×") { start(rate) }

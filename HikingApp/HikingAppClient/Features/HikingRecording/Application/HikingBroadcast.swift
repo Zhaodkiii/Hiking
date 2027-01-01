@@ -2,10 +2,22 @@ import CoreLocation
 import Foundation
 import Observation
 
-nonisolated struct LiveMarker: Codable, Identifiable, Sendable {
+nonisolated struct LiveMarker: Codable, Identifiable, Sendable, Equatable {
     let id, title, note: String
     let lat, lon: Double
     let photos: [UUID]
+    var time: Double?
+    var symbol: String?
+
+    @MainActor static func pack(_ points: [HikingWaypoint], files: [HikingPhotoTransfer]) -> [Self] {
+        let remote = Dictionary(uniqueKeysWithValues: files.map { ($0.id, $0.remoteID) }).compactMapValues { $0 }
+        return points.map { item in
+            Self(id: item.id, title: item.title, note: item.note,
+                 lat: item.coordinate.latitude, lon: item.coordinate.longitude,
+                 photos: item.photoURLs.compactMap { UUID(uuidString: $0.lastPathComponent).flatMap { remote[$0] } },
+                 time: item.createdAt.timeIntervalSince1970, symbol: item.symbol)
+        }
+    }
 }
 
 nonisolated struct LiveUpdate: Encodable, Sendable {
@@ -35,7 +47,7 @@ nonisolated struct LiveUpdate: Encodable, Sendable {
         case session, markers, track, summary, receipt
         case teamSession = "team_session"
     }
-    let markers: Blob
+    let markers: Blob?
     let track: Blob?
     var summary: Stats?
     var receipt: String?
@@ -65,7 +77,7 @@ final class HikingBroadcast {
     @ObservationIgnored private var queue: Task<Void, Never>?
     @ObservationIgnored private var next = Date.distantPast
     @ObservationIgnored private var sending = false
-    @ObservationIgnored private var confirmed: (count: Int, track: LiveUpdate.Blob)?
+    @ObservationIgnored private var confirmed: (count: Int, markers: [LiveMarker], track: LiveUpdate.Blob)?
     @ObservationIgnored private var transfer = HikingOSSFiles.makeTransferSession()
 
     // Persist opt-outs per draft and plan, including reconnects and app restarts.
@@ -193,8 +205,6 @@ final class HikingBroadcast {
         let targets = audience(recording)
         guard !sending, next <= Date(), let activity = active, let context,
               targets.avatar != nil || targets.team != nil else { return }
-        if targets.team != nil, let sync = recording.recordingCrew, sync.active,
-           sync.grant?.plan == recording.liveInteraction.team.team?.id { sync.upload() }
         sending = true
         next = Date().addingTimeInterval(Double(interval))
         let previous = queue
@@ -230,12 +240,7 @@ final class HikingBroadcast {
         guard let store = recording.store, let id = recording.liveRecordID,
               UUID(uuidString: id) == activity else { return }
         let files = try store.photoTransfers(owner: context.accountID, activity: id)
-        let remote = Dictionary(uniqueKeysWithValues: files.map { ($0.id, $0.remoteID) }).compactMapValues { $0 }
-        let markers = recording.waypoints.map { item in
-            LiveMarker(id: item.id, title: item.title, note: item.note,
-                       lat: item.coordinate.latitude, lon: item.coordinate.longitude,
-                       photos: item.photoURLs.compactMap { UUID(uuidString: $0.lastPathComponent).flatMap { remote[$0] } })
-        }
+        let markers = LiveMarker.pack(recording.waypoints, files: files)
         let ref = recording.publishedReference.flatMap { UUID(uuidString: $0.versionId) }
         let stats = LiveUpdate.Stats(status: recording.phase == .paused ? "paused" : "recording",
             distance: recording.distanceMeters, ascent: recording.ascentMeters, altitude: recording.altitudeMeters,
@@ -245,7 +250,7 @@ final class HikingBroadcast {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
         let count = recording.pointCount
-        let cached = confirmed?.count == count ? confirmed?.track : nil
+        let cached = confirmed?.count == count && confirmed?.markers == markers ? confirmed?.track : nil
         var body = try await Self.prepare(folder, root: store.directory, activity: activity, id: id,
                                           targets: targets, markers: markers, hasTrack: count > 0, cached: cached)
         try validate()
@@ -260,7 +265,7 @@ final class HikingBroadcast {
             try validate()
             guard ["markers", "track"].contains(kind), HikingDirectUpload.isBucket(put.url.host ?? ""),
                   put.headers["x-oss-object-acl"] == "private",
-                  put.headers["Content-MD5"] == (kind == "markers" ? body.markers.md5 : body.track?.md5)
+                  put.headers["Content-MD5"] == (kind == "markers" ? body.markers?.md5 : body.track?.md5)
             else { throw HikingOSSFileError.badResponse }
             var request = try HikingOSSFiles.signedRequest(put.url, method: "PUT")
             request.allHTTPHeaderFields = put.headers
@@ -272,20 +277,22 @@ final class HikingBroadcast {
         body.summary = stats
         let _: Done = try await context.api.livePost(activity, body: body)
         try validate()
-        if let track = body.track { confirmed = (count, track) }
+        if let track = body.track { confirmed = (count, markers, track) }
     }
 
     @concurrent private static func prepare(_ folder: URL, root: URL, activity: UUID, id: String,
                                            targets: Audience, markers: [LiveMarker], hasTrack: Bool,
                                            cached: LiveUpdate.Blob?) async throws -> LiveUpdate {
-        let markerFile = folder.appending(path: "markers")
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(markers).write(to: markerFile)
-        let track = folder.appending(path: "track")
-        if hasTrack && cached == nil {
-            try HikingTrackStore.exportTrack(directory: root, activityID: activity, recordID: id, to: track)
+        if !hasTrack {
+            let file = folder.appending(path: "markers")
+            try JSONEncoder().encode(markers).write(to: file)
+            return try LiveUpdate(session: targets.avatar, teamSession: targets.team, markers: .init(file), track: nil)
         }
-        return try LiveUpdate(session: targets.avatar, teamSession: targets.team, markers: .init(markerFile), track: cached ?? (hasTrack ? .init(track) : nil))
+        let track = folder.appending(path: "track")
+        if cached == nil {
+            try HikingTrackStore.exportTrack(directory: root, activityID: activity, recordID: id, to: track, markers: markers)
+        }
+        return try LiveUpdate(session: targets.avatar, teamSession: targets.team, markers: nil,
+                              track: cached ?? .init(track))
     }
 }

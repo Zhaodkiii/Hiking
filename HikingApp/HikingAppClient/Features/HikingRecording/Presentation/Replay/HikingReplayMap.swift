@@ -261,7 +261,7 @@ struct HikingReplayMap: UIViewRepresentable {
         private let flash = UIView()
         private var card: UIView?
         private var displayedPhoto: URL?
-        private var previews: [URL: UIImage] = [:]
+        private var selectedPhotos = Set<URL>()
         private var size = CGSize.zero
 
         private nonisolated final class Stop: MKPointAnnotation {
@@ -285,12 +285,20 @@ struct HikingReplayMap: UIViewRepresentable {
         }
 
         private func configure(_ view: UIView?, stop: Stop) {
-            guard let view, let url = stop.item.photo else { return }
+            guard let view, let first = stop.item.photo else { return }
+            let url = ([first] + stop.item.group).first { selectedPhotos.contains($0) }
             let size = CGSize(width: 48, height: 48)
             view.subviews.forEach { $0.removeFromSuperview() }
             view.bounds.size = size
             let content = UIHostingConfiguration {
-                HikingWaypointThumbnail(url: url, pixels: 180)
+                Group {
+                    if let url {
+                        HikingWaypointThumbnail(url: url, pixels: 180)
+                    } else {
+                        Image(systemName: "camera.fill").foregroundStyle(.tint)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
                     .overlay(alignment: .bottomTrailing) {
                         if stop.item.group.count > 1 {
                             Text("\(stop.item.group.count)").font(.caption2.bold()).foregroundStyle(.white)
@@ -309,13 +317,7 @@ struct HikingReplayMap: UIViewRepresentable {
             pins.accessibilityIdentifier = "completed.foregroundPins"
             pins.isUserInteractionEnabled = false
             map.addSubview(pins)
-            // Only the two timed shots need a large thumbnail before the shutter.
-            for url in highlights {
-                Task { [weak self] in
-                    let image = await HikingImageDecoder.shared.image(at: url, pixels: 900)
-                    self?.previews[url] = image
-                }
-            }
+            selectedPhotos = Set(highlights)
             for (index, spark) in sparkles.enumerated() {
                 spark.backgroundColor = [UIColor.systemOrange, .systemYellow, .white, .systemTeal][index % 4]
                 spark.bounds.size = CGSize(width: 4, height: 9)
@@ -599,15 +601,8 @@ struct HikingReplayMap: UIViewRepresentable {
             }
             guard let url else { return }
             let placement = photoPlacement(at: feet, map: map)
-            let preview = previews[url]
             let view = UIHostingConfiguration {
-                Group {
-                    if let preview {
-                        Image(uiImage: preview).resizable().scaledToFill()
-                    } else {
-                        HikingWaypointThumbnail(url: url, pixels: 900)
-                    }
-                }
+                HikingWaypointThumbnail(url: url, pixels: 900)
                     .frame(width: placement.width - 8, height: placement.height - 8)
                     .clipShape(.rect(cornerRadius: 9)).padding(4)
                     .background(.white, in: RoundedRectangle(cornerRadius: 12))

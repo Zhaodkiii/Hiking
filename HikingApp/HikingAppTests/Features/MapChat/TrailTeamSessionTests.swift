@@ -235,6 +235,8 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
             XCTAssertEqual(live.takeoverTeam, "p")
             let alert = try XCTUnwrap(drawer.presentedViewController as? UIAlertController)
             XCTAssertEqual(alert.actions.count, 2)
+            // Isolate takeover dismissal from the separate replay consent alert after sharing starts.
+            try XCTUnwrap(record.recordingCrew).decline()
             live.takeoverTeam = nil
             await live.startTeamSharing("p", recording: record, runtime: client, takeover: true)
             for _ in 0..<100 where drawer.presentedViewController != nil {

@@ -133,6 +133,11 @@ class HikingIdempotencyReceipt(models.Model):
 
 class CrewReplay(models.Model):
     """Opt-in, short lived playback copy. One immutable grant per recording."""
+    direct = models.JSONField(default=dict, db_default={})
+    sample_count = models.PositiveIntegerField(default=0, db_default=0)
+    last_stamp = models.FloatField(default=0, db_default=0)
+    finished_at = models.DateTimeField(null=True, db_index=True)
+    archived = models.BooleanField(default=False, db_default=False)
     activity = models.OneToOneField(HikingActivity, on_delete=models.CASCADE, related_name="crew_replay")
     member = models.ForeignKey("map_chat.TeamMember", on_delete=models.CASCADE)
     epoch = models.BigIntegerField()
@@ -146,3 +151,12 @@ class CrewReplay(models.Model):
     finished = models.BooleanField(default=False)
     revoked = models.BooleanField(default=False)
     expires = models.DateTimeField(db_index=True)
+
+
+class CrewChunk(models.Model):
+    replay = models.ForeignKey(CrewReplay, related_name="chunks", on_delete=models.CASCADE)
+    end = models.FloatField()
+    samples = models.BinaryField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["replay", "end"], name="crew_unique_end")]

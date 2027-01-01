@@ -495,11 +495,12 @@ nonisolated struct HikingRestoredTrack: Decodable, Sendable {
     let activityID: UUID
     let coordinateSystem: String?
     let segments: [Segment]
+    let markers: [LiveMarker]?
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case activityID = "activity_id"
         case coordinateSystem = "coordinate_system"
-        case segments
+        case segments, markers
     }
 
     struct Segment: Decodable, Sendable {

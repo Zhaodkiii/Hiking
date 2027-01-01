@@ -34,7 +34,7 @@ class LiveTests(TestCase):
         grant = self.client.post(self.write, self.payload, format="json")
         self.assertEqual(grant.status_code, 200, grant.content)
         data = grant.json()["data"]
-        self.assertEqual(set(data["grants"]), {"track", "markers"})
+        self.assertEqual(set(data["grants"]), {"track", "markers"}.intersection(self.payload))
         body = dict(
             self.payload,
             receipt=data["receipt"],
@@ -51,6 +51,17 @@ class LiveTests(TestCase):
         result = self.client.post(self.write, body, format="json")
         self.assertEqual(result.status_code, 200, result.content)
         self.assertFalse(self.client.post(self.write, self.payload, format="json").json()["data"]["grants"])
+
+    @patch("hiking_records.live.bucket_for_upload")
+    def test_combined_track(self, bucket):
+        bucket.return_value.sign_url.return_value = "https://oss.example/file"
+        self.open()
+        del self.payload["markers"]
+        self.publish()
+        self.client.force_authenticate(self.b)
+        data = self.client.get(self.read).json()["data"]
+        self.assertIn("track", data)
+        self.assertNotIn("markers", data)
 
     @patch("hiking_records.live.bucket_for_upload")
     def test_public_lease_and_revocation(self, bucket):

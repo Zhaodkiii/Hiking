@@ -15,11 +15,32 @@ from .events import STOPS, ident
 class PlaybackTrail:
     """Keep disconnected legs separate in the saved activity."""
 
-    def __init__(self, legs):
+    def __init__(self, legs, profile=None):
         self.legs = legs
         self.title = legs[0].title
         self.starts = list(accumulate((leg.length for leg in self.legs), initial=0))
         self.length = self.starts[-1]
+        self.heights = [
+            ([p["distance_m"] for p in run], [p["altitude_m"] for p in run])
+            for run in profile or [] if run
+        ]
+        end = self.heights[-1][0][-1] if self.heights else 0
+        self.scale = end / self.length if self.length and abs(end - self.length) < self.length * 0.01 else 1
+
+    def track_point(self, m):
+        point = self.point(m)
+        offset = m * self.scale
+        for distances, heights in reversed(self.heights):
+            if not distances[0] <= offset <= distances[-1]:
+                continue
+            i = bisect_right(distances, offset) - 1
+            value = heights[i]
+            if i + 1 < len(distances):
+                ratio = (offset - distances[i]) / (distances[i + 1] - distances[i])
+                value += ratio * (heights[i + 1] - value)
+            point.update(altitude_m=value, vertical_accuracy_m=1)
+            break
+        return point
 
     def segment(self, m):
         return min(len(self.legs) - 1, max(0, bisect_right(self.starts, m) - 1))
@@ -45,6 +66,7 @@ class PlaybackTrail:
 def prepare(w, scene):
     w.events = []
     w.uploaded = {}
+    w.crew_cursor = {}
     w.finished = False
     version = scene.config.plan.route_version
     w.version = str(version.uuid) if version else None
@@ -100,7 +122,7 @@ def advance(scene, w, elapsed):
     start = w.metres
     if not w.points:
         last = max(scene.started, stamp - timedelta(milliseconds=100))
-        w.points.append(dict(seq=0, leg=0, time=last.isoformat(), horizontal_accuracy_m=6, **point(0)))
+        w.points.append(dict(seq=0, leg=0, time=last.isoformat(), horizontal_accuracy_m=6, **w.trail.track_point(0)))
     if target > start:
         steps = min(1000, max(1, ceil((target - start) / max(12, length / 15000))))
         for i in range(1, steps + 1):
@@ -113,7 +135,7 @@ def advance(scene, w, elapsed):
                     leg=leg,
                     time=(last + (stamp - last) * (i / steps)).isoformat(),
                     horizontal_accuracy_m=6,
-                    **point(m),
+                    **w.trail.track_point(m),
                 )
             )
     w.metres = target

@@ -171,6 +171,35 @@ nonisolated struct CrewTimeline {
         beats = events.sorted { $0.at < $1.at }
     }
 
+    struct Photo: Hashable {
+        let owner: UUID
+        let id: UUID
+    }
+
+    // Event times are walking seconds. Convert to the playback clock including earlier stops.
+    func photoToLoad(at elapsed: Double) -> Photo? {
+        var pause = 0.0
+        for beat in beats {
+            let start = beat.at + pause
+            if elapsed < start - 1.5 { break }
+            if elapsed < start + beat.hold, let id = beat.marker.photos.first {
+                return Photo(owner: beat.owner, id: id)
+            }
+            pause += beat.hold
+        }
+        return elapsed >= arrival - 1.5 && elapsed < duration ? finalePhoto : nil
+    }
+
+    var finalePhoto: Photo? {
+        guard let mine = tracks.first else { return nil }
+        for person in tracks {
+            for marker in person.markers where marker.group && marker.time >= mine.start && marker.time <= mine.end {
+                if let id = marker.photos.first { return Photo(owner: person.id, id: id) }
+            }
+        }
+        return nil
+    }
+
     func frame(_ elapsed: Double) -> (time: Double, event: Beat?, age: Double) {
         var moving = elapsed
         var event: Beat?

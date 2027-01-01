@@ -190,7 +190,7 @@ final class RecordingLiveSession {
     var takeoverTeam: String?
 
     func shareTeamID(_ recording: HikingRecordingSession) -> String? {
-        guard joined, !explicitlyOff, recording.phase == .recording,
+        guard !recording.usingTestTrack, joined, !explicitlyOff, recording.phase == .recording,
               recording.mapAuthorization == .authorizedAlways else { return nil }
         return team.team?.id
     }
@@ -237,7 +237,7 @@ final class RecordingLiveSession {
 
     func autoEnter(recording: HikingRecordingSession, runtime: ChatRuntime) async {
         let api = runtime.destinationAPI
-        guard let account = api.accountID else { return }
+        guard !recording.usingTestTrack, let account = api.accountID else { return }
         team.bind(runtime)
         bindChannelMemory(recording: recording, account: account)
         while let entry = mapEntry ?? rememberedChannel, canAutoEnter, !joined,
@@ -293,7 +293,7 @@ final class RecordingLiveSession {
         var nextTeamCheck = Date.distantPast
         var nextDiscovery = Date.distantPast
         func ready() -> Bool {
-            !Task.isCancelled && recording.phase == .recording && api.accountID == runtime.destinationAPI.accountID &&
+            !Task.isCancelled && !recording.usingTestTrack && recording.phase == .recording && api.accountID == runtime.destinationAPI.accountID &&
                 canAutoEnter && runtime.activeRoom?.id == roomID
         }
         while !Task.isCancelled, recording.phase == .recording, runtime.destinationAPI.accountID == account {

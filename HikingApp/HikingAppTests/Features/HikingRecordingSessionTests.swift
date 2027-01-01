@@ -1003,7 +1003,61 @@ extension HikingRecordingSessionTests {
 
 #if DEBUG
 extension HikingRecordingSessionTests {
+    @MainActor func testDebugReplacementOverwritesOnlyActiveTrackAndIgnoresGPS() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: root.appending(path: "real"), backgroundWrites: true)
+        let slot = HikingDebugImport(root: root.appending(path: "debug"))
+        session.start()
+        let saved = try XCTUnwrap(session.finish())
+        let url = root.appending(path: "test.gpx")
+        try """
+        <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+        <wpt lat="22" lon="108"><name>山顶</name></wpt>
+        <trk><trkseg><trkpt lat="22" lon="108"/><trkpt lat="22.01" lon="108"/></trkseg></trk></gpx>
+        """.write(to: url, atomically: true, encoding: .utf8)
+        do { try await slot.replace(with: url, recording: session); XCTFail() } catch {}
+        session.start()
+        let draft = try XCTUnwrap(session.store?.unfinished())
+        let fix = CLLocation(coordinate: .init(latitude: 32, longitude: 119), altitude: 10,
+                             horizontalAccuracy: 2, verticalAccuracy: 3, timestamp: Date())
+        session.locationManager(manager, didUpdateLocations: [fix])
+        do { try await slot.replace(with: root.appending(path: "invalid.kmz"), recording: session); XCTFail() } catch {}
+        XCTAssertEqual(try session.store?.unfinished()?.id, draft.id)
+        try await slot.replace(with: url, recording: session)
+        XCTAssertTrue(session.usingTestTrack)
+        XCTAssertNil(try session.store?.unfinished())
+        XCTAssertEqual(session.phase, .recording)
+        XCTAssertEqual(session.waypoints.first?.title, "山顶")
+        XCTAssertEqual(session.segments.first?.first?.latitude, 22)
+        XCTAssertGreaterThan(session.distanceMeters, 1000)
+        let first = session.debugTargetID
+        try await slot.replace(with: url, recording: session)
+        XCTAssertNotEqual(session.debugTargetID, first)
+        session.pause()
+        session.resume()
+        session.locationManager(manager, didUpdateLocations: [fix])
+        XCTAssertNil(session.location)
+        XCTAssertEqual(session.segments.first?.count, 2)
+        XCTAssertEqual(session.seconds, slot.session?.records.first?.seconds)
+        XCTAssertEqual(session.finish()?.id, slot.session?.records.first?.id)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertEqual(try session.store?.records().map(\.id), [saved.id])
+        session.start()
+        XCTAssertFalse(session.usingTestTrack)
+        XCTAssertNotNil(session.finish())
+    }
+
     @MainActor func testDebugWalkReachesEndWithoutMixingGPS() async throws {
+        try await checkDebugWalk(role: "leader")
+    }
+
+    @MainActor func testMemberCanSimulatePublishedTeamRoute() async throws {
+        try await checkDebugWalk(role: "member")
+    }
+
+    @MainActor private func checkDebugWalk(role: String) async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let manager = TestLocations()
@@ -1012,18 +1066,26 @@ extension HikingRecordingSessionTests {
         {"id":"a","versionId":"a1","versionNo":1,"title":"测试","difficulty":"easy",
          "coverage":"complete","distanceM":30,"geometry":{"type":"MultiLineString","coordinates":[[[117,31],[117.0001,31],[117.0001,31.0001]]]}}
         """
-        let route = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        var route = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        if role == "member" {
+            route.elevationProfile = [[.init(distanceM: 0, altitudeM: 75), .init(distanceM: 8, altitudeM: 82),
+                                       .init(distanceM: 20.6, altitudeM: 78)]]
+        }
         XCTAssertTrue(session.selectPublishedReference(route))
         session.start()
+        XCTAssertNil(session.debugTeamRouteVersion)
         session.playDebugTrail(speed: 60)
         XCTAssertNil(session.debugPlayback)
         let info = Data("""
-        {"planId":"p","roomId":"r","myId":"me","title":"小队","role":"leader","lifecycle":"active",
+        {"planId":"p","roomId":"r","myId":"me","title":"小队","role":"\(role)","lifecycle":"active",
          "expiresAt":"2099-01-01T00:00:00Z","memberRevision":2,"itineraryRevision":1,"routeRevision":1,
          "members":[],"requests":[],"adoptedByMe":false,"adoptedCount":0,"recruiting":false,"maxPeople":6,
          "routeVersionId":"a1","routeId":"a"}
         """.utf8)
         session.liveInteraction.team.enter(try JSONDecoder().decode(PlanLiveSnapshot.self, from: info))
+        XCTAssertEqual(session.debugTeamRouteVersion, "a1")
+        XCTAssertNil(session.debugTargetID)
+        XCTAssertFalse(session.usingTestTrack)
         session.playDebugTrail(speed: 60)
         session.locationManager(manager, didUpdateLocations: [CLLocation(latitude: 45, longitude: 80)])
         XCTAssertEqual(session.location?.coordinate.longitude, 117)
@@ -1038,6 +1100,15 @@ extension HikingRecordingSessionTests {
         let saved = try XCTUnwrap(session.finish())
         XCTAssertGreaterThanOrEqual(saved.pointCount, 3)
         XCTAssertGreaterThan(saved.distanceMeters, 15)
+        let heights = try XCTUnwrap(session.store).elevationProfile(for: saved.id).samples.map(\.altitude)
+        if role == "member" {
+            XCTAssertEqual(heights.first, 75)
+            XCTAssertEqual(heights.max(), 82)
+            XCTAssertEqual(try XCTUnwrap(heights.last), 78, accuracy: 0.1)
+            XCTAssertGreaterThan(saved.ascentMeters, 0)
+        } else {
+            XCTAssertTrue(heights.isEmpty)
+        }
         XCTAssertNil(session.debugPlayback)
     }
 }

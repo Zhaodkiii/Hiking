@@ -83,6 +83,7 @@ def markers(api, w):
             dict(
                 point,
                 id=uid,
+                time=stamp(event),
                 note=event["note"],
                 photos=[w.uploaded[uid]] if photo else [],
             )
@@ -92,7 +93,8 @@ def markers(api, w):
 
 
 def send_crew(api, w, crew):
-    api.call(
+    cursor = w.crew_cursor.get("last", 0)
+    result = api.call(
         w.actor,
         "POST",
         f"activities/{w.activity}/crew/",
@@ -101,8 +103,22 @@ def send_crew(api, w, crew):
         look=w.look,
         finished=w.finished,
         markers=crew,
-        points=[[stamp(p), p["lat"], p["lon"], 0, p["leg"]] for p in w.points],
+        points=[[stamp(p), p["lat"], p["lon"], p.get("altitude_m", 0), p["leg"]] for p in w.points if stamp(p) > cursor],
     )
+    w.crew_cursor["last"] = result["last"]
+
+
+def elevation_stats(points):
+    up = down = 0.0
+    previous = None
+    for point in points:
+        altitude = point.get("altitude_m")
+        if altitude is not None and previous is not None and point["leg"] == previous["leg"]:
+            delta = altitude - previous["altitude_m"]
+            up += max(delta, 0)
+            down += max(-delta, 0)
+        previous = point if altitude is not None else None
+    return {"ascent_m": up, "descent_m": down} if any("altitude_m" in p for p in points) else {}
 
 
 def archive(api, w, data):
@@ -156,6 +172,7 @@ def archive(api, w, data):
             "active_s": duration,
             "elapsed_s": duration,
             "distance_m": w.metres,
+            **elevation_stats(w.points),
             "stats_algorithm_version": "1",
             "track_file_id": track,
             "waypoint_ids": [m["waypoint_id"] for m in points],

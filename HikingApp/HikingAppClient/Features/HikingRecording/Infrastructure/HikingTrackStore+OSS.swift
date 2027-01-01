@@ -19,7 +19,7 @@ extension HikingTrackStore {
         return HikingOSSFiles.Source(fileID: id, url: url, purpose: "activity_photo", mimeType: mime, width: width, height: height)
     }
 
-    nonisolated static func exportTrack(directory: URL, activityID: UUID, recordID: String, to url: URL) throws {
+    nonisolated static func exportTrack(directory: URL, activityID: UUID, recordID: String, to url: URL, markers: [LiveMarker] = []) throws {
         var db: OpaquePointer?
         defer { sqlite3_close_v2(db) }
         guard sqlite3_open_v2(directory.appending(path: "tracks.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
@@ -103,7 +103,9 @@ extension HikingTrackStore {
         }
         guard total > 0 else { throw HikingOSSFileError.corruptFile }
         try writer.append("]}")
-        try writer.append("]}")
+        try writer.append("],\"markers\":")
+        try writer.append(encoder.encode(markers))
+        try writer.append("}")
         try writer.finish()
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
@@ -126,7 +128,7 @@ nonisolated private struct HikingExportPoint: Encodable {
     let speed_mps, speed_accuracy_mps, course_deg, course_accuracy_deg: Double?
 }
 
-nonisolated private final class HikingGzipTrackWriter {
+nonisolated final class HikingGzipTrackWriter {
     private var stream: gzFile?
 
     init(url: URL) throws {

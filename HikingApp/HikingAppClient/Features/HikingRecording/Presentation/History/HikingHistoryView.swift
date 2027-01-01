@@ -13,6 +13,9 @@ struct HikingHistoryView: View {
                 HistoryList(session: session, onOpenRecording: onOpenRecording)
             }
         }
+        #if DEBUG
+        .modifier(DebugHikeControls(recording: session))
+        #endif
         .navigationTitle(L10n.ui("本地徒步记录"))
         .toolbar {
             NavigationLink {
@@ -158,3 +161,80 @@ struct HikingActivityDeletion: ViewModifier {
         }
     }
 }
+
+#if DEBUG
+import UniformTypeIdentifiers
+
+private struct DebugHikeControls: ViewModifier {
+    @ObservedObject var recording: HikingRecordingSession
+    private let importer = HikingDebugImport.shared
+    @State private var picking = false
+    @State private var showing = false
+    @State private var failure: String?
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("导入测试行程", systemImage: "folder.badge.plus") { picking = true }
+                        if importer.session != nil {
+                            Button("清空测试记录", systemImage: "trash", role: .destructive) {
+                                do { try importer.clear() } catch { failure = error.localizedDescription }
+                            }
+                        }
+                    } label: { Label("调试徒步记录", systemImage: "hammer") }
+                    .disabled(importer.busy || recording.usingTestTrack)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if importer.busy {
+                    ProgressView("正在导入测试行程…").padding()
+                } else if !recording.usingTestTrack, let record = importer.session?.records.first {
+                    Button { showing = true } label: {
+                        HStack {
+                            Label("测试记录", systemImage: "hammer")
+                            Spacer()
+                            Text(String(format: "%.2f km", record.distanceMeters / 1000))
+                            Text(Duration.seconds(record.seconds).formatted(.time(pattern: .hourMinuteSecond)))
+                            Image(systemName: "chevron.right")
+                        }.font(.subheadline).padding().background(.bar)
+                    }
+                }
+            }
+            .navigationDestination(isPresented: $showing) {
+                DebugHikeDetail { showing = false }
+            }
+            .fileImporter(isPresented: $picking, allowedContentTypes: ["gpx", "kml", "kmz"].compactMap {
+                UTType(filenameExtension: $0)
+            }) { result in
+                Task {
+                    do {
+                        guard !recording.usingTestTrack else { return }
+                        try await importer.replace(with: result.get())
+                        showing = true
+                    } catch CocoaError.userCancelled { }
+                    catch { failure = error.localizedDescription }
+                }
+            }
+            .alert("测试记录操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("知道了") { failure = nil }
+            } message: { Text(failure ?? "") }
+    }
+}
+
+struct DebugHikeDetail: View {
+    let close: () -> Void
+    var autoReplay = false
+
+    var body: some View {
+        if let session = HikingDebugImport.shared.session, let record = session.records.first {
+            HikingSavedActivityView(session: session, record: record, onOpenRecording: close,
+                                    onDeleted: { close(); try? HikingDebugImport.shared.clear() },
+                                    localPreview: true, autoReplay: autoReplay)
+                .environment(\.hikingActivityCloudSync, nil)
+                .environment(\.destinationAPI, nil)
+        }
+    }
+}
+#endif

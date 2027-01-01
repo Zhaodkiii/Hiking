@@ -110,7 +110,6 @@ final class HikingActivityCloudSync: ObservableObject {
             },
             wifiOnly: { [weak self] in self?.wifiOnly ?? true },
             changed: { [weak self] in
-                self?.recording?.broadcast.wake()
                 self?.objectWillChange.send()
             },
             wake: { [weak self] in self?.wake() },

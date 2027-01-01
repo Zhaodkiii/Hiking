@@ -285,7 +285,10 @@ final class HikingActivitySyncUploader {
             if prepareTrack {
                 let root = store.directory
                 let id = state.recordID
-                track = try await Self.compress(directory: root, activityID: activityID, id: id,
+                let files = try store.photoTransfers(owner: ownerID, activity: id)
+                guard !files.contains(where: { $0.remoteID == nil }) else { throw WaitingForFiles() }
+                let markers = LiveMarker.pack(try store.waypoints(for: id), files: files)
+                track = try await Self.compress(directory: root, activityID: activityID, id: id, markers: markers,
                                                 target: directory.appendingPathComponent(activityID.uuidString))
                 try Task.checkCancellation()
                 try requireAccount()
@@ -303,8 +306,8 @@ final class HikingActivitySyncUploader {
         return job
     }
 
-    @concurrent private static func compress(directory: URL, activityID: UUID, id: String, target: URL) async throws -> ActivityFrozenUpload.Track {
-        try HikingTrackStore.exportTrack(directory: directory, activityID: activityID, recordID: id, to: target)
+    @concurrent private static func compress(directory: URL, activityID: UUID, id: String, markers: [LiveMarker], target: URL) async throws -> ActivityFrozenUpload.Track {
+        try HikingTrackStore.exportTrack(directory: directory, activityID: activityID, recordID: id, to: target, markers: markers)
         let (size, hash, md5) = try HikingOSSFiles.inspect(target, withMD5: true)
         guard let md5 else { throw HikingOSSFileError.unavailable }
         return .init(sizeBytes: size, sha256: hash, md5: md5)

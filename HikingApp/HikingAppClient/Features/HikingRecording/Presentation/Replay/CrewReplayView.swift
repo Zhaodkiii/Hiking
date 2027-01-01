@@ -10,18 +10,19 @@ struct CrewReplayView: View {
     @State private var elapsed = 0.0
     @State private var focus: UUID?
     @State private var done = false
-    @State private var previews = [UUID:UIImage]()
+    @State private var previews = [CrewTimeline.Photo:UIImage]()
     @AppStorage("hike.recap.sound") private var sound = true
     @Environment(\.scenePhase) private var scene
 
     var body: some View {
         let frame = story.frame(elapsed)
+        let upcoming = !done && scene == .active ? story.photoToLoad(at: elapsed) : nil
         let selected = story.tracks.first { $0.id == focus }
         // Camera focus never changes the recording owner's metrics.
         let mine = story.tracks.first { $0.id == sync.id } ?? story.tracks[0]
         let status = mine.state(at: frame.time)
         let finale = elapsed >= story.arrival
-        CrewReplayMap(timeline: story, elapsed: elapsed, focus: focus) { id in
+        CrewReplayMap(timeline: story, sync: sync, elapsed: elapsed, focus: focus) { id in
             focus = focus == id || id == mine.id ? nil : id
         }
         .overlay {
@@ -49,7 +50,7 @@ struct CrewReplayView: View {
                     .background(.regularMaterial, in: Capsule())
                     if let beat = frame.event, let owner = story.tracks.first(where: { $0.id == beat.owner }) {
                         VStack(spacing: 6) {
-                            if let photo = beat.marker.photos.first, let image = previews[photo], frame.age >= 0.88 {
+                            if let photo = beat.marker.photos.first, let image = previews[.init(owner: beat.owner, id: photo)], frame.age >= 0.88 {
                                 Image(uiImage: image).resizable().scaledToFill().frame(width: 168,height: 115)
                                     .clipShape(.rect(cornerRadius: 14)).transition(.scale.combined(with: .opacity))
                             }
@@ -62,8 +63,7 @@ struct CrewReplayView: View {
                     }
                     Spacer()
                     if finale {
-                        if let group = story.tracks.flatMap(\.markers).first(where: { $0.group && !$0.photos.isEmpty }),
-                           let id = group.photos.first, let image = previews[id] {
+                        if let group = story.finalePhoto, let image = previews[group] {
                             Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 160)
                                 .clipShape(.rect(cornerRadius: 18))
                         }
@@ -97,26 +97,31 @@ struct CrewReplayView: View {
         .onChange(of: frame.event != nil && frame.age >= 0.92) { _, active in
             if active && frame.event?.hold != 0 && sound { RecapSounds.play("snap") }
         }
-        .task {
-            for person in story.tracks {
-                let highlights = story.beats.filter { $0.owner == person.id }.map(\.marker)
-                for mark in highlights + person.markers.filter(\.group).prefix(1) {
-                    guard let id = mark.photos.first, previews[id] == nil else { continue }
-                    if Task.isCancelled { return }
-                    if let url = localPhotos[id] {
-                        previews[id] = await HikingImageDecoder.shared.image(at: url, pixels: 600)
-                    } else if person.id != sync.id {
-                        struct Link: Decodable { let url: URL }
-                        do {
-                            let link: Link = try await sync.api.crew(sync.id, suffix: "\(person.id)/\(id)/")
-                            let request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
-                            let (bytes,response) = try await HikingOSSFiles.makeTransferSession().data(for: request)
-                            try HikingOSSFiles.check(response)
-                            if bytes.count < 4_000_000 { previews[id] = UIImage(data: bytes) }
-                        } catch { continue }
-                    }
-                }
+        .task(id: upcoming) {
+            guard let photo = upcoming, previews[photo] == nil else { return }
+            let image: UIImage?
+            if photo.owner == sync.id {
+                guard let url = localPhotos[photo.id] else { return }
+                image = await HikingImageDecoder.shared.image(at: url, pixels: 600)
+            } else {
+                guard sync.authorized else { return }
+                struct Link: Decodable { let url: URL }
+                do {
+                    let path = "\(photo.owner.uuidString.lowercased())/\(photo.id.uuidString.lowercased())/"
+                    let link: Link = try await sync.api.crew(sync.id, suffix: path)
+                    try Task.checkCancellation()
+                    let request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
+                    let session = HikingOSSFiles.makeTransferSession()
+                    defer { session.finishTasksAndInvalidate() }
+                    let (file,response) = try await session.download(for: request)
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    try HikingOSSFiles.check(response)
+                    guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          size < 4_000_000, sync.authorized else { return }
+                    image = await HikingImageDecoder.shared.image(at: file, pixels: 600)
+                } catch { return }
             }
+            if !Task.isCancelled { previews[photo] = image }
         }
     }
 
