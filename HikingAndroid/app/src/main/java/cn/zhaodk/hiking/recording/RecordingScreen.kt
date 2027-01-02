@@ -27,6 +27,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
@@ -34,11 +36,15 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import cn.zhaodk.hiking.BuildConfig
 import cn.zhaodk.hiking.core.*
+import cn.zhaodk.hiking.social.options
+import cn.zhaodk.hiking.social.str
 import cn.zhaodk.hiking.explore.*
 import java.util.Locale
 import kotlin.math.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.osmdroid.views.MapView
 
 @Composable
@@ -49,6 +55,7 @@ fun RecordingScreen(
     onChat: () -> Unit = {},
     planId: String? = null,
     onRoom: (String) -> Unit = { onChat() },
+    mapEntry: MapRecordingEntry? = null,
 ) {
     val session by Api.session.collectAsState()
     val owner = session?.optString("user_id").orEmpty()
@@ -70,7 +77,9 @@ fun RecordingScreen(
             }
         } else
             key(owner) {
-                RecordingContent(owner, state, reference, onClose, onTeam, onChat, planId, onRoom)
+                RecordingContent(
+                    owner, state, reference, onClose, onTeam, onChat, planId, onRoom, mapEntry,
+                )
             }
     }
 }
@@ -101,6 +110,7 @@ private fun RecordingContent(
     onChat: () -> Unit,
     planId: String?,
     onRoom: (String) -> Unit,
+    mapEntry: MapRecordingEntry?,
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("recording.preferences", 0) }
@@ -121,6 +131,7 @@ private fun RecordingContent(
     var showMarks by rememberSaveable { mutableStateOf(true) }
     var diagnostics by remember { mutableStateOf(false) }
     var screenOn by rememberSaveable { mutableStateOf(prefs.getBoolean("screenOn", false)) }
+    var startWithChannel by rememberSaveable(owner) { mutableStateOf(false) }
     var level by rememberSaveable { mutableIntStateOf(1) }
     var wantImport by remember { mutableStateOf(false) }
     var previewRoute by remember { mutableStateOf<List<TrackPoint>?>(null) }
@@ -155,10 +166,15 @@ private fun RecordingContent(
         allow || (resumed && context.allowed(Manifest.permission.ACCESS_COARSE_LOCATION))
     val preview = previewFix(!active && canPreview && resumed)
     val current = if (active) state.current else preview
-    val compass = if (follow && heading && resumed) headingSensor() else null
-    val orientation = if (follow && heading) compass ?: current?.course?.toFloat() ?: 0f else 0f
-    LaunchedEffect(mapHost, orientation) { mapHost?.mapOrientation = -orientation }
-    LaunchedEffect(active, hike?.id) {
+    val tracking = when {
+        !follow || !canPreview -> RecordingTracking.Free
+        heading -> RecordingTracking.Heading
+        else -> RecordingTracking.North
+    }
+    val compass = if (tracking != RecordingTracking.Free && resumed) headingSensor() else null
+    val bearing = tracking.bearing(compass, current, System.currentTimeMillis())
+    RecordingCamera(mapHost, tracking, current, bearing)
+    LaunchedEffect(running, hike?.id) {
         if (running) {
             follow = true
             heading = false
@@ -170,7 +186,8 @@ private fun RecordingContent(
             follow && current != null && host != null && layer != 1 && host.zoomLevelDouble < 12.0
         ) {
             host.controller.setZoom(16.0)
-            host.controller.setCenter(org.osmdroid.util.GeoPoint(current.lat, current.lon))
+            host.controller.setCenter(host.displayPoint(current.lat, current.lon))
+            host.publishCamera()
         }
     }
     val lines =
@@ -184,6 +201,17 @@ private fun RecordingContent(
                 hike?.marks.orEmpty().pins() + listOfNotNull(tapped?.let { MapPin("target", it) })
             else emptyList()
         }
+    val pan by rememberUpdatedState {
+        follow = false
+        heading = false
+        focus = null
+    }
+    val endpoints = remember(guide) { recordingEndpoints(guide) }
+    val overlay = remember(guide) {
+        val largest = guide.maxByOrNull { it.size }.orEmpty()
+        RecordingOverlay(routeArrows(largest)) { pan() }
+    }
+    val overlays = remember(overlay) { listOf(overlay) }
     fun closePanel() {
         mode = null
         tapped = null
@@ -209,6 +237,7 @@ private fun RecordingContent(
     }
     fun start() {
         closePanel()
+        startWithChannel = !active && mapEntry?.owner == owner
         Recorder.begin(context, owner, kind, effective, planId, diagnostics, info)
         diagnostics = false
         follow = true
@@ -254,7 +283,8 @@ private fun RecordingContent(
         }
     }
     LaunchedEffect(reference) {
-        if (hike != null && reference.isNotEmpty() && hike.reference != route) mode = Panel.Routes
+        if (mapEntry == null && hike != null && reference.isNotEmpty() && hike.reference != route)
+            mode = Panel.Routes
     }
 
     BackHandler {
@@ -326,18 +356,49 @@ private fun RecordingContent(
     val elapsed =
         (hike?.activeMs ?: 0L) +
             if (running) (now - (hike?.checkpoint ?: now)).coerceAtLeast(0) else 0L
-    val stale = current == null || now - current.time > 12000 || current.accuracy !in 0.0..50.0
-    val live = rememberRecordingChannel(hike?.id)
-    val quick =
+    val stale = current == null || now - current.time !in -2000L..12000L || current.accuracy !in 0.0..30.0
+    val weakGPS = current == null || current.accuracy !in 0.0..50.0 || now - current.time > 30_000
+    val live = rememberRecordingChannel(hike, mapEntry?.takeIf { startWithChannel })
+    LaunchedEffect(hike?.id) { if (hike != null) startWithChannel = false }
+    var retryChat by remember { mutableIntStateOf(0) }
+    val quick = key(retryChat) {
         cn.zhaodk.hiking.social.rememberQuickChat(live.current?.id?.takeIf { running && resumed })
+    }
+    val destination = quick.room?.str("destination_id")?.ifBlank { null }
+        ?: quick.room?.optJSONObject("team")?.str("destination_id")?.ifBlank { null }
+        ?: live.current?.destination
+    val boundary = recordingBoundary(
+        destination.takeIf { running }, quick.room?.optInt("boundary_revision"), owner,
+    )
+    var viewport by remember { mutableStateOf<MapViewport?>(null) }
+    val nearby = rememberNearbyTeams(
+        enabled = running && !live.disabled && live.showNearby,
+        viewport = viewport,
+        location = current?.takeIf {
+            it.accuracy in 0.0..100.0 && now - it.time in -2000L..30000L
+        }?.pair(),
+        currentPlanId = live.current?.plan,
+    ) { plan, room ->
+        live.select(RecordRoom(room, tr("队伍", "Team"), plan))
+    }
     if (running && resumed) {
-        RecordingChannels(live, hike, current, quick, now, onTeam, onRoom, onChat) { pin ->
+        RecordingChannels(live, hike, current, quick, now, onTeam, onRoom, onChat, nearby.status) { pin ->
             follow = false
             focus = MapFocus(pin.point, 17.0)
             level = 0
         }
     }
     val composing = running && live.editor && live.current != null
+    val offCourse = running && !stale && state.routeStatus.startsWith("已偏离")
+    LaunchedEffect(overlay, mapHost, current, state.offCourseTarget, offCourse) {
+        overlay.from = current?.takeIf { offCourse }?.let { org.osmdroid.util.GeoPoint(it.lat, it.lon) }
+        overlay.target = state.offCourseTarget?.takeIf { offCourse }?.let {
+            org.osmdroid.util.GeoPoint(it.first, it.second)
+        }
+        mapHost?.invalidate()
+    }
+    val readOnlyRoom = running && quick.room?.let { "text" !in it.options("capabilities") } == true
+    val showInput = composing || readOnlyRoom
     BoxWithConstraints(Modifier.fillMaxSize().background(Mist)) {
         val h = maxHeight
         val wide = maxWidth >= 340.dp
@@ -347,40 +408,45 @@ private fun RecordingContent(
         val density = LocalDensity.current
         val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
         val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
-        val bottom =
-            if (navInset > 32.dp) navInset + 5.dp
-            else if (level == 0) maxOf(22.dp, navInset) else 8.dp
-        val top = maxOf(topInset + 4.dp, if (active) h * .059f else minOf(66.dp, h * .075f))
+        val regularBottom = if (navInset > 32.dp) navInset + 5.dp else 8.dp
+        val miniBottom = maxOf(30.dp, navInset + 5.dp)
+        val bottom = if (level == 0) miniBottom else regularBottom
+        val top = maxOf(topInset + 4.dp, minOf(66.dp, h * .075f))
         val normalHeight = maxOf(252.dp, h * .294f)
+        val compact = maxOf(78.dp, h * .091f) + miniBottom
+        val standard = minOf(
+            h * .50f,
+            (if (paused && interrupted) maxOf(normalHeight, 293.dp) else normalHeight) +
+                if (warning != null) 38.dp else 0.dp,
+        ) + regularBottom
+        val large = h * .89f + regularBottom
+        val stops = remember(compact, standard, large) {
+            PanelStops(large.value, compact.value, (standard - compact).value)
+        }
+        val drawer = rememberDrawerMotion(stops, level) { level = it }
         val scroll = rememberScrollState()
-        val nested = drawerScroll(level, scroll) { level = it }
-        LaunchedEffect(level) { scroll.scrollTo(0) }
-        val panelHeight by
-            animateDpAsState(
-                when (level) {
-                    0 -> maxOf(76.dp, h * 0.087f)
-                    1 ->
-                        minOf(
-                            h * 0.50f,
-                            when {
-                                paused && interrupted -> maxOf(normalHeight, 293.dp)
-                                else -> normalHeight
-                            } + if (warning != null) 38.dp else 0.dp,
-                        )
-                    else -> h * 0.89f
-                },
-                label = "recordDrawer",
-            )
-        LaunchedEffect(mapHost, panelHeight, level, follow, composing) {
+        val nested = drawerScroll(drawer, scroll)
+        LaunchedEffect(level) { if (level != 2) scroll.scrollTo(0) }
+        val panelHeight = compact + stops.at(level).dp - bottom
+        val liveHeight = remember(drawer, compact) { { compact + drawer.travel.dp } }
+        // Moving the camera at gesture frequency shifts the track under the user's fingers.
+        var viewportHeight by remember { mutableStateOf(panelHeight + bottom) }
+        LaunchedEffect(panelHeight, bottom, drawer) {
+            snapshotFlow { drawer.dragging || drawer.settling }.first { !it }
+            delay(80)
+            viewportHeight = panelHeight + bottom
+        }
+        LaunchedEffect(mapHost, viewportHeight, follow, composing) {
             val host = mapHost ?: return@LaunchedEffect
             val offset =
                 with(density) {
-                    -((minOf(panelHeight, normalHeight) + bottom) / 2 - 18.dp).roundToPx()
+                    -((minOf(viewportHeight, normalHeight + regularBottom)) / 2 - 18.dp).roundToPx()
                 }
             if (host.mapCenterOffsetY != offset && !composing) {
                 host.setMapCenterOffset(0, offset)
                 if (follow && current != null)
-                    host.controller.setCenter(org.osmdroid.util.GeoPoint(current.lat, current.lon))
+                    host.controller.setCenter(host.displayPoint(current.lat, current.lon))
+                host.publishCamera()
                 host.invalidate()
             }
         }
@@ -390,32 +456,40 @@ private fun RecordingContent(
                 lines = lines,
                 reference = guide,
                 pins =
-                    pins +
-                        live.pins +
+                    pins + endpoints +
+                        live.pins + nearby.pins +
                         listOfNotNull(state.routeProgress?.marker?.takeIf { running && !stale }),
-                location = current?.pair(),
-                follow = follow,
+                location = current?.takeIf { canPreview && !interrupted }?.pair(),
+                follow = follow && canPreview && !interrupted,
+                recording = true,
+                overlays = overlays,
+                boundary = boundary,
+                bearing = bearing,
+                onWindow = { viewport = it },
                 focus = focus,
                 onMapReady = { mapHost = it },
                 satellite = layer == 1 && !useOffline,
+                hybrid = layer == 3 && !useOffline,
                 offline = layer == 2 || useOffline,
                 offlineFile = raster.takeIf { useOffline },
-                attributionBottom = (panelHeight + bottom + 11.dp).value.toInt(),
+                attributionBottom = if (running) 18 else 60,
+                attributionInset = {
+                    val inset = liveHeight()
+                    if (inset + 84.dp > h - topInset) h else inset
+                },
                 onPin = { id ->
+                    if (!composing && mode == null && !live.places && !live.teams && nearby.select(id))
+                        return@TrailMap
                     if (id.startsWith("live:")) {
                         if (live.current?.plan == null) live.places = true else live.teams = true
                     }
-                    if (id.startsWith("guide:")) mode = Panel.Routes
+                    if (id.startsWith("guide:") || id == "start" || id == "end") mode = Panel.Routes
                     selectedMark = hike?.marks?.find { it.id == id }
                     if (selectedMark != null) mode = Panel.Detail
                 },
                 onTap = { point ->
                     if (composing) live.editor = false
                     else if (active && mode == Panel.Mark) tapped = point
-                    else {
-                        follow = false
-                        heading = false
-                    }
                 },
             )
         }
@@ -438,10 +512,11 @@ private fun RecordingContent(
                     verticalAlignment = Alignment.Top,
                 ) {
                     RecordingCloseTool(glass, onClose)
-                    if (running && wide)
+                    if (BuildConfig.DEBUG && running && wide && !composing)
                         Row(
                             Modifier.clip(CircleShape)
-                                .background(Frost)
+                                .background(Frost.copy(.88f))
+                                .border(.5.dp, Color.Black.copy(.12f), CircleShape)
                                 .clickable {
                                     wantImport = true
                                     history = true
@@ -460,31 +535,14 @@ private fun RecordingContent(
                         }
                     Spacer(Modifier.weight(1f))
                     if (running) {
-                        RecTool(
-                            if (live.current != null && live.current?.plan == null)
-                                Icons.Default.Place
-                            else Icons.Outlined.Place,
-                            tr("地点", "Location"),
-                            Pine,
-                        ) {
-                            live.editor = false
-                            live.places = true
-                        }
-                        RecTool(
-                            if (live.current?.plan != null) Icons.Default.People
-                            else Icons.Outlined.People,
-                            tr("队伍", "Team"),
-                            Pine,
-                        ) {
-                            live.editor = false
-                            live.teams = true
-                        }
+                        RecordingChannelButton(live, team = false)
+                        RecordingChannelButton(live, team = true)
                     }
                     if (active) {
                         RecTool(
-                            if (stale) Icons.Default.LocationOff else Icons.Default.MoreHoriz,
+                            if (weakGPS) Icons.Default.LocationOff else Icons.Default.MoreHoriz,
                             tr("更多地图工具", "Map tools"),
-                            if (stale) Color(0xffeb8a12) else Ink,
+                            if (weakGPS) Color(0xffeb8a12) else Ink,
                         ) {
                             mode = Panel.Settings
                         }
@@ -493,64 +551,16 @@ private fun RecordingContent(
                             mode = Panel.Layers
                         }
                 }
-                if (running && (stale || effective.isNotEmpty())) {
-                    val status =
-                        if (stale) {
-                            if (current == null)
-                                tr("正在定位，等待第一个有效轨迹点…", "Locating. Waiting for the first GPS fix…")
-                            else tr("定位信号较弱", "Weak GPS signal")
-                        } else state.routeStatus
-                    val progress = state.routeProgress
-                    if (!stale && progress != null && status == "在线路上") {
-                        Row(
-                            Modifier.padding(top = 4.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(glass)
-                                .clickable { mode = Panel.Routes }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.Flag,
-                                null,
-                                tint = Pine,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Column {
-                                Text(
-                                    info.title ?: tr("跟线中", "Following route"),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                )
-                                val label =
-                                    progress.marker?.label
-                                        ?: if (progress.segmented) tr("本段剩余", "Left in section")
-                                        else tr("剩余", "Remaining")
-                                val distance = progress.toMarker ?: progress.remaining
-                                Text(
-                                    label +
-                                        " · " +
-                                        if (distance < 1000) "${distance.roundToInt()} m"
-                                        else "%.2f km".format(distance / 1000),
-                                    fontSize = 12.sp,
-                                    lineHeight = 15.sp,
-                                    maxLines = 1,
-                                )
-                            }
-                            Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp))
+                if (running && effective.isNotEmpty()) {
+                    Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                        RecordingGuidance(info, state.routeStatus, stale, state.routeProgress, glass) {
+                            if (offCourse) {
+                                pan()
+                                level = 0
+                                overview++
+                            } else mode = Panel.Routes
                         }
-                    } else if (status.isNotBlank())
-                        Text(
-                            status,
-                            Modifier.clip(CircleShape)
-                                .background(Frost)
-                                .clickable { mode = if (stale) Panel.GPS else Panel.Routes }
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                            color = if (status.startsWith("已偏离")) RedStop else Pine,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    }
                 }
                 if (level == 0 && warning != null)
                     Text(warning, Modifier.background(Frost).padding(8.dp), color = RedStop)
@@ -558,15 +568,14 @@ private fun RecordingContent(
             if (running)
                 Column(
                     Modifier.align(Alignment.TopStart)
-                        .statusBarsPadding()
                         .padding(
                             start = 14.dp,
-                            top = if (stale || effective.isNotEmpty()) 104.dp else 68.dp,
+                            top = top + if (effective.isNotEmpty()) 135.dp else 72.dp,
                         )
                         .fillMaxWidth(.78f),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    RecordingScale(mapHost)
+                    if (!live.comments || quick.messages.isEmpty()) RecordingScale(mapHost)
                     if (live.sharing > 0)
                         Text(
                             if (live.current?.plan != null) tr("队内共享中 · 停止", "Sharing · Stop")
@@ -586,38 +595,48 @@ private fun RecordingContent(
                             tr("位置更新延迟，记录继续", "Position delayed. Recording continues."),
                             Modifier.background(Frost).padding(6.dp),
                         )
-                    if (!state.routeStatus.startsWith("已偏离")) {
-                        val count = ((h - panelHeight - 310.dp).value / 36).toInt().coerceIn(0, 5)
-                        LiveComments(live, quick, count, onRoom)
+                    val keyboard = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+                    val roomSpace = h - top - (if (effective.isNotEmpty()) 150.dp else 88.dp) -
+                        (if (composing) keyboard + 76.dp else panelHeight + bottom + 140.dp)
+                    if (live.comments && !offCourse && !live.teams && !live.places && mode == null &&
+                        roomSpace >= (if (composing) 64.dp else 140.dp)
+                    ) {
+                        Box(Modifier.heightIn(max = roomSpace)) {
+                            cn.zhaodk.hiking.explore.LiveComments(
+                                quick, open = { live.current?.let { onRoom(it.id) } },
+                            )
+                        }
                     }
                 }
-            if (!composing)
+            val toolRoom = h - top - panelHeight - bottom - (if (readOnlyRoom) 62.dp else 0.dp)
+            val shortcuts = running && toolRoom > (if (effective.isNotEmpty()) 298.dp else 232.dp)
+            if (!composing && toolRoom > 180.dp)
                 Row(
                     Modifier.fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .padding(start = 14.dp, end = 14.dp, bottom = panelHeight + bottom + 46.dp),
+                        .graphicsLayer {
+                            translationY = (panelHeight + bottom - liveHeight()).toPx()
+                        }
+                        .padding(start = 14.dp, end = 14.dp, bottom = panelHeight + bottom + (if (shortcuts) 40.dp else 10.dp) + (if (readOnlyRoom) 62.dp else 0.dp)),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (running) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RecTool(
-                                Icons.Outlined.ChatBubbleOutline,
-                                live.current?.let { tr("发到", "Send to ") + it.name }
-                                    ?: tr("消息", "Chat"),
-                            ) {
-                                if (live.current != null) live.editor = true else onChat()
-                            }
-                            RecTool(Icons.Outlined.CameraAlt, tr("拍摄沿途照片", "Take a photo")) {
-                                mode = Panel.Camera
-                            }
+                            if (live.current != null)
+                                RecordingChatShortcut(live, quick, onRoom)
+                            if (shortcuts)
+                                RecTool(Icons.Outlined.CameraAlt, tr("拍摄沿途照片", "Take a photo"), bg = glass.copy(.87f)) {
+                                    mode = Panel.Camera
+                                }
                         }
                         Spacer(Modifier.weight(1f))
                         Row(
                             Modifier.clip(CircleShape)
-                                .background(Frost)
+                                .background(glass.copy(.87f))
+                                .border(.5.dp, Color.Black.copy(.12f), CircleShape)
                                 .clickable { mode = Panel.Routes }
-                                .padding(horizontal = 14.dp)
+                                .padding(horizontal = 12.dp)
                                 .height(44.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -630,8 +649,9 @@ private fun RecordingContent(
                             Text(
                                 if (effective.isEmpty()) tr("导航", "Navigate")
                                 else tr("跟线中", "Guide"),
-                                Modifier.padding(horizontal = 6.dp),
-                                fontWeight = FontWeight.Bold,
+                                Modifier.padding(horizontal = 7.dp),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                             Icon(
                                 Icons.Default.ChevronRight,
@@ -642,44 +662,23 @@ private fun RecordingContent(
                         }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (running)
-                            RecTool(Icons.Outlined.AddLocationAlt, tr("添加路况标记", "Add a marker")) {
+                        if (shortcuts)
+                            RecTool(Icons.Outlined.AddLocationAlt, tr("添加路况标记", "Add a marker"), bg = glass.copy(.87f)) {
                                 mode = Panel.Mark
                             }
-                        RecTool(
-                            if (heading && follow) Icons.Default.Navigation
-                            else Icons.Default.NearMe,
+                        TrackingButton(tracking, canPreview && !interrupted, glass.copy(.87f)) { next ->
                             when {
-                                !follow -> tr("定位", "Locate")
-                                heading -> tr("航向跟随", "Heading up")
-                                else -> tr("北向跟随", "North up")
-                            },
-                            if (active && follow) Pine else Ink,
-                            bg = glass,
-                        ) {
-                            if (!allow)
-                                locateOnly.launch(
+                                interrupted -> mode = Panel.GPS
+                                !canPreview -> locateOnly.launch(
                                     arrayOf(
                                         Manifest.permission.ACCESS_COARSE_LOCATION,
                                         Manifest.permission.ACCESS_FINE_LOCATION,
                                     )
                                 )
-                            else {
-                                focus = null
-                                when {
-                                    current == null -> {
-                                        follow = true
-                                        mode = Panel.GPS
-                                    }
-                                    !follow -> {
-                                        follow = true
-                                        heading = false
-                                    }
-                                    !heading -> heading = true
-                                    else -> {
-                                        follow = false
-                                        heading = false
-                                    }
+                                else -> {
+                                    focus = null
+                                    follow = next != RecordingTracking.Free
+                                    heading = next == RecordingTracking.Heading
                                 }
                             }
                         }
@@ -702,45 +701,59 @@ private fun RecordingContent(
                 }
         }
 
-        if (composing)
-            RecordingChatInput(live, quick, onRoom, Modifier.align(Alignment.BottomCenter))
-        else
+        if (showInput) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).imePadding()
+                    .graphicsLayer {
+                        if (!composing) translationY = (panelHeight + bottom - liveHeight()).toPx()
+                    }
+                    .padding(bottom = if (composing) 8.dp else panelHeight + bottom + 4.dp),
+            ) {
+                RecordingChatInput(live, quick, onRoom) { retryChat++ }
+            }
+        }
+        if (!composing)
             Surface(
                 Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = bottom)
-                    .padding(
-                        horizontal =
-                            when (level) {
-                                0 -> 26.dp
-                                1 -> 8.dp
-                                else -> 0.dp
-                            }
-                    )
-                    .widthIn(max = 590.dp)
-                    .fillMaxWidth()
-                    .height(panelHeight),
+                    // This floating sheet has a pinned footer. Resize only its viewport,
+                    // keeping both map measurement and camera updates outside the gesture.
+                    .layout { measurable, constraints ->
+                        val p = (drawer.travel / stops.preview.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val q = ((drawer.travel - stops.preview) /
+                            (stops.list - stops.preview).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val gap = lerp(miniBottom, regularBottom, p)
+                        val margin = (28f - 20f * p - 8f * q).dp.roundToPx()
+                        val width = (constraints.maxWidth - 2 * margin).coerceIn(0, 590.dp.roundToPx())
+                        val height = (liveHeight() - gap).roundToPx().coerceIn(0, constraints.maxHeight)
+                        val card = measurable.measure(Constraints.fixed(width, height))
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            card.placeRelative(
+                                (constraints.maxWidth - width) / 2,
+                                constraints.maxHeight - height - gap.roundToPx(),
+                            )
+                        }
+                    }
+                    .drawerTouch(drawer),
                 shape = RoundedCornerShape(if (level != 2) 42.dp else 34.dp),
-                color = if (level == 2) Frost else glass,
-                shadowElevation = 11.dp,
+                color = when (level) {
+                    2 -> Frost
+                    0 -> glass.copy(alpha = .84f)
+                    else -> glass
+                },
+                shadowElevation = if (level == 0) 5.dp else 11.dp,
                 border = BorderStroke(0.5.dp, Color.Black.copy(0.21f)),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    var drag by remember { mutableFloatStateOf(0f) }
+                val mini by remember(drawer, stops) {
+                    derivedStateOf { drawer.travel < minOf(stops.preview * .5f, 64f) }
+                }
+                Column(
+                    modifier = if (level == 0) Modifier.drawerHandle(drawer, scroll) else Modifier,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Box(
                         Modifier.fillMaxWidth()
-                            .height(if (level == 0) 14.dp else 16.dp)
-                            .pointerInput(level) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { drag = 0f },
-                                    onDragEnd = {
-                                        if (abs(drag) > 10.dp.toPx())
-                                            level = (level + if (drag < 0) 1 else -1).coerceIn(0, 2)
-                                    },
-                                ) { change, dy ->
-                                    change.consume()
-                                    drag += dy
-                                }
-                            }
+                            .height(if (mini) 14.dp else 16.dp)
+                            .then(if (level != 0) Modifier.drawerHandle(drawer, scroll) else Modifier)
                             .clickable { level = if (level == 2) 1 else level + 1 },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -751,7 +764,10 @@ private fun RecordingContent(
                                 .background(Color.Black.copy(.21f))
                         )
                     }
-                    if (level == 0) {
+                    val expanded by remember(drawer, stops) {
+                        derivedStateOf { drawer.travel > stops.preview + 32f }
+                    }
+                    if (mini && (level == 0 || !drawer.dragging)) {
                         Row(
                             Modifier.padding(horizontal = 14.dp).weight(1f).padding(bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -776,16 +792,16 @@ private fun RecordingContent(
                                 .weight(1f)
                                 .padding(horizontal = 22.dp)
                                 .nestedScroll(nested)
-                                .verticalScroll(scroll),
+                                .verticalScroll(scroll, overscrollEffect = null),
                             verticalArrangement =
                                 Arrangement.spacedBy(
-                                    if (level == 2) 16.dp else if (!active) 6.dp else 8.dp
+                                    if (expanded) 16.dp else if (!active) 6.dp else 8.dp
                                 ),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            if (paused && (level == 2 || hike?.pauseReason != "徒步已暂停"))
+                            if (paused && (expanded || hike?.pauseReason != "徒步已暂停"))
                                 Text(hike?.pauseReason.orEmpty(), fontWeight = FontWeight.Bold)
-                            if (level == 2 && hike != null) {
+                            if (expanded && hike != null) {
                                 Text(
                                     clockString(elapsed),
                                     fontSize = 22.sp,
@@ -838,7 +854,7 @@ private fun RecordingContent(
                                     ) {
                                         atCheckpoint = it
                                     }
-                                if (paused && level == 2 && interrupted) {
+                                if (paused && expanded && interrupted) {
                                     Text(
                                         tr(
                                             "继续将开启新轨迹段，暂停期间不计入运动时间。",
@@ -857,9 +873,9 @@ private fun RecordingContent(
                                         fontSize = 14.sp,
                                     )
                                 }
-                                if (!interrupted || level == 2)
-                                    AltitudeChart(altitude, compact = level != 2)
-                                if (level == 2) {
+                                if (!interrupted || expanded)
+                                    AltitudeChart(altitude, compact = !expanded)
+                                if (expanded) {
                                     ExtraMetrics(hike, current, altitude)
                                     if (state.diagnosing)
                                         TextButton(
@@ -912,7 +928,7 @@ private fun RecordingContent(
                                         mode = Panel.Routes
                                     }
                                 }
-                                if (level == 2) {
+                                if (expanded) {
                                     RecRow(
                                         Icons.Outlined.Security,
                                         tr("记录权限", "Recording permissions"),
@@ -1020,24 +1036,60 @@ private fun RecordingContent(
         null -> Unit
         Panel.Layers ->
             RecSheet(tr("地图图层", "Map layers"), ::closePanel) {
-                listOf(tr("标准", "Standard"), tr("卫星", "Satellite"), tr("离线底图", "Offline layer"))
-                    .forEachIndexed { i, title ->
-                        RecRow(
-                            listOf(
-                                Icons.Outlined.Map,
-                                Icons.Outlined.Public,
-                                Icons.Outlined.Folder,
-                            )[i],
+                var detail by remember { mutableStateOf(false) }
+                Row(Modifier.align(Alignment.CenterHorizontally).background(Mist, CircleShape).padding(2.dp)) {
+                    listOf(tr("图层", "Layers"), tr("细节", "Details")).forEachIndexed { index, title ->
+                        Text(
                             title,
-                            checked = if (useOffline) i == 2 else layer == i,
-                        ) {
-                            useOffline = i == 2 && raster != null
-                            layer = if (useOffline) 0 else i
+                            Modifier.clip(CircleShape)
+                                .background(if (detail == (index == 1)) Color.White else Color.Transparent)
+                                .clickable { detail = index == 1 }
+                                .padding(horizontal = 22.dp, vertical = 6.dp),
+                            fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                if (detail) {
+                    RecSwitch(tr("本次轨迹", "Show track"), showTrack) { showTrack = it }
+                    RecSwitch(tr("显示标记", "Show markers"), showMarks) { showMarks = it }
+                } else {
+                    MapProviderChoice()
+                    Text(tr("底图", "Base map"), fontWeight = FontWeight.SemiBold)
+                    if (raster != null || context.rasterMap().exists() || layer == 2)
+                        RecSwitch(tr("使用离线底图", "Use offline map"), useOffline || layer == 2) {
+                            useOffline = it && raster != null
+                            layer = if (it && !useOffline) 2 else 0
                             prefs.edit().putInt("layer", layer).apply()
                         }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(
+                            Triple(0, Icons.Outlined.Map, tr("标准", "Standard")),
+                            Triple(3, Icons.Outlined.Layers, tr("混合", "Hybrid")),
+                            Triple(1, Icons.Outlined.Public, tr("卫星", "Satellite")),
+                        ).forEach { (value, icon, title) ->
+                            val selected = !useOffline && layer == value
+                            val shape = RoundedCornerShape(12.dp)
+                            Column(
+                                Modifier.weight(1f).clip(shape)
+                                    .background(Pine.copy(if (selected) .19f else .06f))
+                                    .border(1.dp, if (selected) Ink else Color.Transparent, shape)
+                                    .clickable {
+                                        useOffline = false
+                                        layer = value
+                                        prefs.edit().putInt("layer", layer).apply()
+                                    }.padding(vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                Icon(icon, null)
+                                Text(title, fontSize = 15.sp)
+                            }
+                        }
                     }
-                RecSwitch(tr("显示轨迹", "Show track"), showTrack) { showTrack = it }
-                RecSwitch(tr("显示标记", "Show markers"), showMarks) { showMarks = it }
+                    if (useOffline || layer == 2)
+                        Text(tr("底图来自本地 MBTiles，覆盖范围外仍显示轨迹。",
+                            "Using local MBTiles. Tracks remain visible outside coverage."), color = Muted)
+                }
             }
         Panel.Type ->
             RecSheet(tr("选择活动类型", "Activity type"), ::closePanel) {
@@ -1062,7 +1114,7 @@ private fun RecordingContent(
         Panel.Routes ->
             RecSheet(tr("参考线路", "Reference route"), ::closePanel) {
                 if (
-                    hike != null && reference.isNotEmpty() && effective != reference.asReference()
+                    mapEntry == null && hike != null && reference.isNotEmpty() && effective != reference.asReference()
                 ) {
                     RecRow(Icons.Default.Route, tr("切换到刚选择的线路", "Use selected route")) {
                         considerRoute(reference.asReference(), reference.referenceInfo())
@@ -1383,7 +1435,7 @@ private fun HikeMetrics(hike: Hike?, elapsed: Long, compact: Boolean, modifier: 
             timer,
             tr("耗时", "Time"),
             Modifier.weight(if (timer.length > 5) 1.3f else 1f),
-            if (timer.length > 5) 18 else if (compact) 24 else 22,
+            if (timer.length > 5) 18 else 22,
             weight = if (compact || hike != null) FontWeight.Bold else FontWeight.Normal,
         )
         Metric(
@@ -1392,7 +1444,7 @@ private fun HikeMetrics(hike: Hike?, elapsed: Long, compact: Boolean, modifier: 
             else if (hike == null) tr("距离 · km", "Distance · km")
             else tr("里程 · km", "Distance · km"),
             Modifier.weight(1f),
-            if (compact || hike == null) 24 else 26,
+            if (compact) 22 else if (hike == null) 24 else 26,
             if (compact) if (meters < 1000) tr("米", "m") else tr("公里", "km") else "",
             weight = if (compact) FontWeight.Bold else FontWeight.Medium,
         )
@@ -1400,7 +1452,7 @@ private fun HikeMetrics(hike: Hike?, elapsed: Long, compact: Boolean, modifier: 
             climb,
             if (compact) tr("爬升", "Ascent") else tr("爬升 · m", "Ascent · m"),
             Modifier.weight(1f),
-            if (compact) 24 else 26,
+            if (compact) 22 else 26,
             if (compact && climb != "—") tr("米", "m") else "",
             weight = if (compact) FontWeight.Bold else FontWeight.Medium,
         )
@@ -1610,7 +1662,7 @@ private fun headingSensor(): Float? {
                 override fun onSensorChanged(event: SensorEvent) {
                     SensorManager.getRotationMatrixFromVector(matrix, event.values)
                     SensorManager.getOrientation(matrix, angles)
-                    val azimuth = Math.toDegrees(angles[0].toDouble()).toFloat()
+                    val azimuth = (Math.toDegrees(angles[0].toDouble()).toFloat() + 360f) % 360f
                     val delta = (azimuth - (heading ?: 0f) + 540f) % 360f - 180f
                     if (heading == null || abs(delta) > 3f) heading = azimuth
                 }

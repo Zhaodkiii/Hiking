@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import cn.zhaodk.hiking.core.*
 import cn.zhaodk.hiking.explore.*
@@ -53,7 +55,13 @@ fun openNotifications() {
     incoming.value = "notifications"
 }
 
+internal class RecordingLaunch : ViewModel() {
+    var entry by mutableStateOf<MapRecordingEntry?>(null)
+}
+
 class MainActivity : ComponentActivity() {
+    private val recordingLaunch by viewModels<RecordingLaunch>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -75,7 +83,7 @@ class MainActivity : ComponentActivity() {
                         onBackground = Color(0xFF121413),
                     )
             MaterialTheme(colorScheme = scheme) {
-                Surface(Modifier.fillMaxSize()) { NavigationRoot() }
+                Surface(Modifier.fillMaxSize()) { NavigationRoot(recordingLaunch) }
             }
         }
     }
@@ -121,7 +129,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NavigationRoot() {
+private fun NavigationRoot(launch: RecordingLaunch) {
     var tab by rememberSaveable { mutableStateOf("home") }
     val stack =
         rememberSaveable(
@@ -136,8 +144,6 @@ private fun NavigationRoot() {
         ) {
             mutableStateListOf<String>()
         }
-    var plan by rememberSaveable { mutableStateOf<String?>(null) }
-    var reference by remember { mutableStateOf(emptyList<Pair<Double, Double>>()) }
     var editing by remember { mutableStateOf(false) }
     var chrome by remember { mutableStateOf(true) }
     val session by Api.session.collectAsState()
@@ -145,16 +151,30 @@ private fun NavigationRoot() {
     var team by remember(owner) { mutableStateOf(false) }
     val screen = stack.lastOrNull() ?: tab
     fun pop() {
+        if (stack.lastOrNull() == "record") launch.entry = null
         if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = "home"
     }
     fun push(destination: String) {
         val v = if (destination == "plan:signin") "login" else destination
-        if (stack.lastOrNull() != v) stack.add(v)
+        if (v == tab) {
+            stack.clear()
+            launch.entry = null
+        } else if (v in stack) {
+            while (stack.last() != v) pop()
+        } else stack.add(v)
+    }
+    fun openRecording(request: MapRecordingEntry) {
+        if (request.owner != Api.userId.orEmpty()) return
+        if ("record" !in stack) launch.entry = request
+        push("record")
+    }
+    fun fromMap(request: MapRecordingEntry) {
+        val state = Recorder.state.value
+        request.forAccount(Api.userId, state.owner == request.owner && state.hike != null)
+            ?.let(::openRecording)
     }
     fun record(path: List<Pair<Double, Double>>) {
-        plan = null
-        reference = path
-        push("record")
+        openRecording(MapRecordingEntry(Api.userId.orEmpty(), reference = path))
     }
     fun login() {
         push("login")
@@ -165,6 +185,10 @@ private fun NavigationRoot() {
         if (!team && tab == "teams") tab = "home"
     }
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(owner) {
+        if (launch.entry?.owner != owner.orEmpty()) launch.entry = null
+        Recorder.prepare(context, owner.orEmpty())
+    }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(550)
         warmPortrait(context)
@@ -194,76 +218,93 @@ private fun NavigationRoot() {
     BackHandler(stack.isNotEmpty() || tab != "home") { pop() }
     val hold = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     Box(Modifier.fillMaxSize()) {
-        val pageOwner = if (screen == "login" || screen == "settings") "account" else owner
-        key(screen, pageOwner) {
-            hold.SaveableStateProvider("$pageOwner/$screen") {
-                when {
-                    screen == "home" ->
-                        ExploreScreen(
-                            ::record,
-                            { tab = "me" },
-                            { push("room:$it") },
-                            { push("plan:$it") },
-                            { chrome = it },
-                        )
-                    screen == "me" -> ProfilePage(::push) { editing = it }
-                    screen == "login" -> LoginPage(::pop)
-                    screen == "record" ->
-                        RecordingScreen(
-                            reference,
-                            ::pop,
-                            { push("plan:mine") },
-                            { push("messages") },
-                            planId = plan,
-                            onRoom = { push("room:$it") },
-                        )
-                    screen.startsWith("activity:") ->
-                        ProfileHikePage(screen.substringAfter(':'), ::pop, ::record)
-                    screen == "record-new" ->
-                        LaunchedEffect(Unit) {
-                            pop()
-                            record(emptyList())
+        val active = screen
+        val entry = launch.entry?.takeIf { it.owner == owner.orEmpty() }
+        val visiblePages = retainedPages(tab, stack)
+        for ((index, screen) in visiblePages.withIndex()) {
+            val pageOwner = if (screen == "login" || screen == "settings") "account" else owner
+            key(screen, pageOwner) {
+                MapPage(
+                    covered = screen != active,
+                    underSheet = active.startsWith("room:teampanel") && index == visiblePages.lastIndex - 1,
+                    recording = screen == "record",
+                ) {
+                    hold.SaveableStateProvider("$pageOwner/$screen") {
+                        when {
+                            screen == "home" || screen.startsWith("live:") ->
+                                ExploreScreen(
+                                    ::record,
+                                    { tab = "me" },
+                                    { push("room:$it") },
+                                    { push("plan:$it") },
+                                    { chrome = it },
+                                    onMapRecord = ::fromMap,
+                                    initialDestinationId = screen.removePrefix("live:").takeIf { screen.startsWith("live:") },
+                                    onExitLive = if (screen.startsWith("live:")) ::pop else null,
+                                )
+                            screen == "me" -> ProfilePage(::push) { editing = it }
+                            screen == "login" -> LoginPage(::pop)
+                            screen == "record" ->
+                                RecordingScreen(
+                                    entry?.reference.orEmpty(),
+                                    ::pop,
+                                    { push("plan:mine") },
+                                    { push("messages") },
+                                    planId = entry?.planId,
+                                    mapEntry = entry?.takeIf { it.roomId.isNotEmpty() },
+                                    onRoom = { push("room:$it") },
+                                )
+                            screen.startsWith("activity:") ->
+                                ProfileHikePage(screen.substringAfter(':'), ::pop, ::record)
+                            screen == "record-new" ->
+                                LaunchedEffect(Unit) {
+                                    pop()
+                                    record(emptyList())
+                                }
+                            screen == "history-import" ->
+                                HistoryScreen(
+                                    ::pop,
+                                    ::record,
+                                    { push("cloud") },
+                                    { push("plan:mine") },
+                                    importOnOpen = true,
+                                )
+                            screen == "history" ->
+                                HistoryScreen(::pop, ::record, { push("cloud") }, { push("plan:mine") })
+                            screen == "favorites" || screen == "offline" ->
+                                SavedRoutes(
+                                    onRecord = ::record,
+                                    onBack = ::pop,
+                                    favorites = screen == "favorites",
+                                    onRoom = { push("room:$it") },
+                                    onPlan = { push("plan:$it") },
+                                    onProfile = { push("login") },
+                                )
+                            screen == "wardrobe" -> Wardrobe(::pop)
+                            screen == "settings" || screen.startsWith("settings/") ->
+                                SettingsPage(screen, ::pop, ::push)
+                            screen == "destinations" -> DestinationManagement(::pop)
+                            screen == "identities" -> IdentityPage(::pop)
+                            screen == "cloud" -> CloudHistory(::pop)
+                            screen == "notifications" -> Notices(::pop, ::login)
+                            else ->
+                                SocialScreen(
+                                    screen == "teams",
+                                    screen.takeIf { it.startsWith("room:") }?.substringAfter(':'),
+                                    screen.takeIf { it.startsWith("plan:") }?.substringAfter(':'),
+                                    ::login,
+                                    { record(emptyList()) },
+                                    { chrome = it },
+                                    ::pop,
+                                    { id, line ->
+                                        openRecording(MapRecordingEntry(Api.userId.orEmpty(),
+                                            planId = id.takeIf { it.isNotBlank() }, reference = line))
+                                    },
+                                    onMapRecord = ::fromMap,
+                                    onPlaceMap = { push("live:$it") },
+                                )
                         }
-                    screen == "history-import" ->
-                        HistoryScreen(
-                            ::pop,
-                            ::record,
-                            { push("cloud") },
-                            { push("plan:mine") },
-                            importOnOpen = true,
-                        )
-                    screen == "history" ->
-                        HistoryScreen(::pop, ::record, { push("cloud") }, { push("plan:mine") })
-                    screen == "favorites" || screen == "offline" ->
-                        SavedRoutes(
-                            onRecord = ::record,
-                            onBack = ::pop,
-                            favorites = screen == "favorites",
-                            onRoom = { push("room:$it") },
-                            onPlan = { push("plan:$it") },
-                            onProfile = { push("login") },
-                        )
-                    screen == "wardrobe" -> Wardrobe(::pop)
-                    screen == "settings" || screen.startsWith("settings/") ->
-                        SettingsPage(screen, ::pop, ::push)
-                    screen == "destinations" -> DestinationManagement(::pop)
-                    screen == "identities" -> IdentityPage(::pop)
-                    screen == "cloud" -> CloudHistory(::pop)
-                    screen == "notifications" -> Notices(::pop, ::login)
-                    else ->
-                        SocialScreen(
-                            screen == "teams",
-                            screen.takeIf { it.startsWith("room:") }?.substringAfter(':'),
-                            screen.takeIf { it.startsWith("plan:") }?.substringAfter(':'),
-                            ::login,
-                            { record(emptyList()) },
-                            { chrome = it },
-                            ::pop,
-                            { id, line ->
-                                record(line)
-                                plan = id.takeIf { it.isNotBlank() }
-                            },
-                        )
+                    }
                 }
             }
         }

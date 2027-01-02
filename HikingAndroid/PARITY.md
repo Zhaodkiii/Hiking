@@ -4,7 +4,7 @@
 
 | iOS 功能目录 | Android 入口 | 已实现的主要行为 | 差异及待验证项 |
 | --- | --- | --- | --- |
-| HikingHome | explore/ExploreScreen、HomePanel、TrailMap | 可拖面板、搜索、地区、聚合避让、位置、地图图层、快捷入口 | OSM 与 NASA GIBS 替代 MapKit，卫星概览最大 8 级。中文标注、道路细节、手势阻尼和地图覆盖不同 |
+| HikingHome | explore/ExploreScreen、HomePanel、TrailMap | 可拖面板、搜索、地区、聚合避让、位置、地图图层、快捷入口 | 可切换高德和原有底图。仅原有 NASA GIBS 卫星概览最大 8 级。中文标注、道路细节、手势阻尼和地图覆盖不同 |
 | HikingRoutes | explore/PlaceDetails、RouteDetails、RouteStore、SavedRoutes | 热门线路、点位、收藏、版本对比、离线包校验与恢复、栅格 MBTiles、参考线 | 接入逐时天气与分线路底图，支持中断后重新校验并续传。依赖本地后端启用天气服务，数据源与 Apple 不同。真实大文件下载待验 |
 | DestinationManagement | explore/DestinationManagement | 按后台权限显示地点管理 | 未用正式管理员执行变更，完整管理权限组合待测 |
 | HikingRecording | recording/RecordingScreen、HikingRecordingService、TrackEngine、Store | 定位前台服务、草稿、暂停分段、统计、跟线、偏航、标记、历史、评价、导入导出、活动回放 | 真机长时间锁屏、厂商省电、计步与高度误差、复杂路线、录制中聊天浮层、回放镜头仍需对照 |
@@ -16,7 +16,19 @@
 | Profile、Plaza | Profile、Avatar、social/Community、Plaza | 年度统计、月度趋势、勋章、个人页、公开资料、关注、同行展示、七套装扮、旋转和姿态动画、资料头像编辑与相册选择 | 复用原始网格与美术资源，3D 光照、动作和广场场景未完全一致。跨端历史统计和全部资料编辑未逐项比对 |
 | Settings、Notifications、HikingLiveWidget | SettingsPage、Account、social/NoticeSettings | 定位权限、缓存管理、通知中心、通知偏好、前台记录通知 | 已接入可选 FCM 传输，未配置真实项目凭据，外发与到达率未测。无 iOS 实时活动和锁屏组件同等体验，部分英文文案待补 |
 
-## 本地同账号复核
+## 安卓底图切换
+
+在 Hiking_API35 的本地调试包上实测“图层 → 在线地图”，接受高德单独授权后，验证[高德首页](build/parity/amap/home.png)、聚合点缩放、贡湖湾的[三条线路](build/parity/amap/routes.png)、[卫星](build/parity/amap/satellite.png)和[混合图层](build/parity/amap/hybrid.png)，在混合图层点选[贡湖湾湿地公园线路](build/parity/amap/selected-amap.png)并切回[原生地图](build/parity/amap/selected-original.png)，核对相机和选中线路保持不变。测试中只浏览既有数据。未开始、结束或修改本机正在保留的徒步草稿。单测验证反向坐标迭代、跨日界线及不同屏幕密度下的缩放校准。还需实地验证轨迹偏移、持续录制跟随、旋转、断网、长时间多地图内存消耗及正式签名授权。
+
+## 现场地图和录制联动
+
+对照 iOS 提交 `c13c923` 和 `1fc358e`。首页、地点现场、队伍地图和录制共用安卓地图图层。进入录制页时保留来源页，暂停被覆盖页面的前台订阅。显式频道和弹幕偏好只交给同一账号的新录制，进入地图不自动开启定位共享。参考线路保留分段和版本信息。
+
+本地 MySQL 联调使用单独的调试包，已验证缩放、[现场切换线路](build/parity/live-update/mysql-selected.png)、[带参考线路进入录制](build/parity/live-update/mysql-prepare.png)、[返回原地图](build/parity/live-update/mysql-return.png)、[地点群聊](build/parity/live-update/mysql-chat.png)及[附近队伍面板](build/parity/live-update/nearby.png)。导入的库没有队伍计划。隔离的 SQLite 场景另行运行，未在导入库里创建模拟队伍。
+
+iOS 对照版使用原项目的 [现场测试页](build/parity/live-update/ios-live.png) 与 [录制测试页](build/parity/live-update/ios-rec.png)。两端测试数据不同。Android 的混合底图使用 OpenTopoMap，无法复现 MapKit 的三维地形、道路样式和系统玻璃效果。尚需多设备实测队伍位置租约撤销、跨端照片与现场轨迹。
+
+## 前一轮本地同账号复核
 
 - [39 组界面](build/parity/index.html) 可并排或叠加。双端均为 1206 × 2622，中文、浅色、竖屏。iOS 使用临时副本、模拟器本地签名与本地接口地址。仓库未提供调试专用 UpCast.meshdata，本轮排除了该资源引用，未修改原 iOS 工程。常规角色沿用 TrailPlaza 网格。
 - 登录走真实 Django 请求和验证码核验，测试手机号由临时服务接受，不向短信平台发请求。比较游客和登录态、私聊和附件、我的计划、队伍、武功山、路线、编辑资料、形象和设置。不同轮次的账号登录时间、消息已读状态、设备缓存与动画帧可能不同。两端日志显示正式 OSS 外部依赖被隔离，演示线路完整几何加载返回 503，预览保留，禁用导航。

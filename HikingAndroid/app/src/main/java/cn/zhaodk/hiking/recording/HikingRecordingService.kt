@@ -35,6 +35,7 @@ internal data class RecordingState(
     val current: Fix? = null,
     val warning: String? = null,
     val routeStatus: String = "",
+    val offCourseTarget: Pair<Double, Double>? = null,
     val routeProgress: RouteProgress? = null,
     val saved: Hike? = null,
     val busy: Boolean = false,
@@ -323,6 +324,7 @@ internal object Recorder {
                 hike = next,
                 current = fix,
                 routeStatus = status,
+                offCourseTarget = deviation?.offCourseTarget,
                 routeProgress = if (status == "在线路上") guide?.progress(fix) else null,
             )
     }
@@ -409,6 +411,7 @@ internal object Recorder {
                     old.copy(
                         hike = next,
                         routeStatus = deviation?.status.orEmpty(),
+                        offCourseTarget = deviation?.offCourseTarget,
                         warning = null,
                         routeProgress = if (reference != null) null else old.routeProgress,
                     )
@@ -434,7 +437,10 @@ internal object Recorder {
                 if (discard) {
                     require(draft.points.all { it.reason == "imported" })
                     store!!.delete(draft.id, draft.owner, draft = true)
-                } else store!!.commit(result, pendingFixes)
+                } else {
+                    store!!.commit(result, pendingFixes)
+                    teamAttendance.finish(result)
+                }
                 pendingFixes = emptyList()
                 journal = null
                 deviation = null
@@ -501,23 +507,15 @@ class HikingRecordingService : Service(), LocationListener, SensorEventListener 
             }
         val piFlags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val pause = Intent(this, HikingRecordingService::class.java).setAction(PAUSE)
-        val camera =
-            NotificationCompat.Action(
-                android.R.drawable.ic_menu_camera,
-                tr("拍照", "Camera"),
-                LockCameraActivity.pending(this),
-            )
         val redacted =
             NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
                 .setContentTitle(tr("正在记录徒步", "Recording hike"))
                 .setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 1, intent, piFlags))
-                .addAction(camera)
                 .build()
         return NotificationCompat.Builder(this, CHANNEL)
             .setPublicVersion(redacted)
-            .addAction(camera)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(tr("正在记录徒步", "Recording hike"))
             .setContentText(

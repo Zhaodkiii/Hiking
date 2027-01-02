@@ -14,10 +14,34 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
+// A stale frame cannot revive a withdrawn message from the same page.
+internal fun liveMessageRows(rows: List<JSONObject>, room: String): List<JSONObject> {
+    val byId = linkedMapOf<String, JSONObject>()
+    for (row in rows) {
+        if (row.str("room_id") != room || row.str("id").isBlank()) continue
+        val id = row.str("id")
+        val previous = byId[id]
+        if (previous == null || previous.optInt("version") <= row.optInt("version")) byId[id] = row
+    }
+    return byId.values.mapNotNull { row ->
+        when {
+            row.str("kind") in setOf("withdrawn", "revoked", "system") -> null
+            row.str("body").isNotBlank() -> row
+            row.rows("attachments").any { it.str("visibility") == "visible" } ->
+                JSONObject(row.toString()).put("body", tr("[图片]", "[Photo]"))
+            row.optJSONObject("pin") != null ->
+                JSONObject(row.toString()).put("body", tr("[位置]", "[Location]"))
+            row.optJSONObject("team_card") != null ->
+                JSONObject(row.toString()).put("body", tr("[队伍卡片]", "[Team card]"))
+            else -> null
+        }
+    }.sortedBy { it.optLong("publish_seq") }.takeLast(50)
+}
+
 /** A foreground-only room feed. The map and recorder never advance read receipts. */
 @Stable
 internal class QuickChat(
-    private val roomId: String?,
+    internal val roomId: String?,
     private val owner: String?,
     private val scope: CoroutineScope,
 ) {
@@ -25,6 +49,9 @@ internal class QuickChat(
         private set
 
     var messages by mutableStateOf<List<JSONObject>>(emptyList())
+        private set
+
+    var unreadCount by mutableIntStateOf(0)
         private set
 
     var error by mutableStateOf<String?>(null)
@@ -44,21 +71,22 @@ internal class QuickChat(
     private fun clear() {
         room = null
         messages = emptyList()
+        unreadCount = 0
         online = false
     }
 
     private suspend fun update(bootstrap: Boolean = false) =
         mutex.withLock {
             val current = if (bootstrap || room == null) Api.get(base) else requireNotNull(room)
-            val page = Api.get(base + "messages/?limit=30")
+            val page = Api.get(base + "messages/?limit=50")
             if (current.optInt("visibility_revision") != page.optInt("visibility_revision")) {
                 clear()
                 error(tr("会话权限已更新", "Chat access changed"))
             }
             watermark = page.str("watermark").ifBlank { "0" }
             room = current
-            messages =
-                page.rows().filter { it.str("room_id") == roomId && it.str("body").isNotEmpty() }
+            messages = liveMessageRows(page.rows(), requireNotNull(roomId))
+            unreadCount = page.optInt("unread_count").coerceAtLeast(0)
             online = true
             error = null
         }
@@ -81,6 +109,7 @@ internal class QuickChat(
                                 when (event.str("type")) {
                                     "access.revoked" -> {
                                         clear()
+                                        error = tr("已失去会话访问权限", "Chat access revoked")
                                         throw CancellationException()
                                     }
                                     "ready" -> Unit

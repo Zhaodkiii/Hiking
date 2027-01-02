@@ -27,7 +27,7 @@ import cn.zhaodk.hiking.core.tr
 import cn.zhaodk.hiking.explore.TrailMap
 import kotlin.math.*
 import kotlinx.coroutines.*
-import org.osmdroid.util.GeoPoint
+import cn.zhaodk.hiking.explore.displayPoint
 import org.osmdroid.views.MapView
 
 private class RecapAudio(context: Context) : AutoCloseable {
@@ -278,7 +278,7 @@ internal fun HikeReplay(hike: Hike, finish: () -> Unit) {
 private fun ReplayLayer(host: MapView, path: ReplayPath, frame: Recap.Frame, time: Double) {
     val pose = path.pose(frame.progress)
     val projection = host.projection
-    val cursor = projection.toPixels(GeoPoint(pose.point.first, pose.point.second), null)
+    val cursor = projection.toPixels(host.displayPoint(pose.point.first, pose.point.second), null)
     val density = LocalDensity.current
     val cheer = frame.celebration * 1.35
     val jump = jumpHeight(cheer)
@@ -292,13 +292,13 @@ private fun ReplayLayer(host: MapView, path: ReplayPath, frame: Recap.Frame, tim
         for (index in 0..pose.index) {
             val edge = path.edges[index]
             if (edge.segment != segment) {
-                projection.toPixels(GeoPoint(edge.a.lat, edge.a.lon), pixel)
+                projection.toPixels(host.displayPoint(edge.a.lat, edge.a.lon), pixel)
                 route.moveTo(pixel.x.toFloat(), pixel.y.toFloat())
                 segment = edge.segment
             }
             if (index == pose.index) route.lineTo(cursor.x.toFloat(), cursor.y.toFloat())
             else if (index % stride == 0 || path.edges[index + 1].segment != segment) {
-                projection.toPixels(GeoPoint(edge.b.lat, edge.b.lon), pixel)
+                projection.toPixels(host.displayPoint(edge.b.lat, edge.b.lon), pixel)
                 route.lineTo(pixel.x.toFloat(), pixel.y.toFloat())
             }
         }

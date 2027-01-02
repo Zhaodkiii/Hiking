@@ -40,7 +40,11 @@ internal fun JSONObject.roomOption(fix: Fix?): RecordRoom? {
     val id = str("room_id")
     if (id.isBlank() || str("room_state") !in setOf("open", "read_only")) return null
     val center = Fix(optDouble("center_lat"), optDouble("center_lon"), 0)
-    return RecordRoom(id, str("name"), distance = if (center.valid) fix?.meters(center) else null)
+    return RecordRoom(
+        id, str("name"),
+        distance = if (center.valid) fix?.meters(center) else null,
+        destination = str("id").takeIf(::validId),
+    )
 }
 
 private fun JSONObject.canDiscover(fix: Fix): Boolean {
@@ -69,7 +73,8 @@ internal fun DiscoverPlaceChannel(
             while (isActive && !live.manual && Api.userId == hike.owner) {
                 val location = current
                 if (
-                    location == null ||
+                    !live.canDiscover ||
+                        location == null ||
                         location.accuracy !in .001..30.0 ||
                         System.currentTimeMillis() - location.time !in -2000L..12000L
                 ) {
@@ -106,15 +111,13 @@ internal fun DiscoverPlaceChannel(
                     if (
                         found != null &&
                             latest != null &&
-                            !live.manual &&
-                            live.sharing == 0 &&
-                            !live.editor &&
+                            live.canDiscover &&
                             latest.accuracy in .001..30.0 &&
                             System.currentTimeMillis() - latest.time in -2000L..12000L &&
                             latest.meters(location) < 30 &&
                             Api.userId == hike.owner
                     ) {
-                        live.current = found
+                        live.select(found, automatic = true)
                         return@withContext
                     }
                 } catch (e: CancellationException) {

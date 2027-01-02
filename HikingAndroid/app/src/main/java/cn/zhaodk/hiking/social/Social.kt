@@ -9,6 +9,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import cn.zhaodk.hiking.core.MapRecordingEntry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,13 +79,20 @@ internal class Navigation(
     val login: () -> Unit,
     val record: (String, List<Pair<Double, Double>>) -> Unit,
     val close: () -> Unit,
+    val mapRecord: (MapRecordingEntry) -> Unit,
+    val placeMap: (String, String) -> Unit,
+    val stack: androidx.compose.runtime.snapshots.SnapshotStateList<Page> = mutableStateListOf(start),
 ) {
-    val stack = mutableStateListOf(start)
     val current
         get() = stack.last()
 
     fun go(page: Page) {
-        if (current != page) stack.add(page)
+        if (current == page) return
+        // Chat and its map are the two sides of a single room. Don't build a
+        // new navigation history for every toggle.
+        if (stack.getOrNull(stack.lastIndex - 1) == page && current.id == page.id &&
+            setOf(current.kind, page.kind) == setOf("room", "positions")
+        ) back() else stack.add(page)
     }
 
     fun back() {
@@ -116,16 +127,37 @@ fun SocialScreen(
     onChrome: (Boolean) -> Unit,
     onClose: () -> Unit,
     onTeamRecord: (String, List<Pair<Double, Double>>) -> Unit = { _, _ -> onRecord() },
+    onMapRecord: ((MapRecordingEntry) -> Unit)? = null,
+    onPlaceMap: ((String) -> Unit)? = null,
 ) {
     val login by rememberUpdatedState(onLogin)
+    val mapRecord by rememberUpdatedState(onMapRecord)
+    val placeMap by rememberUpdatedState(onPlaceMap)
     val record by rememberUpdatedState(onTeamRecord)
     val close by rememberUpdatedState(onClose)
     val chrome by rememberUpdatedState(onChrome)
     key(teams, roomId, planId, Api.userId) {
+        val start = startPage(teams, roomId, planId)
+        val history = rememberSaveable(saver = listSaver(
+            save = { pages: androidx.compose.runtime.snapshots.SnapshotStateList<Page> ->
+                pages.flatMap { listOf(it.kind, it.id, it.title) }
+            },
+            restore = { values -> values.chunked(3).map { Page(it[0], it[1], it[2]) }.toMutableStateList() },
+        )) { mutableStateListOf(start) }
         val nav = remember {
-            val page = startPage(teams, roomId, planId)
-            Navigation(page, { login() }, { id, line -> record(id, line) }, { close() })
+            Navigation(start, { login() }, { id, line -> record(id, line) }, {
+                history.clear()
+                history.add(start)
+                close()
+            }, { entry ->
+                mapRecord?.invoke(entry) ?: record(entry.planId.orEmpty(), entry.reference)
+            }, { destination, room ->
+                val open = placeMap
+                if (open != null && validId(destination)) open(destination)
+                else history.add(Page("place-map", room))
+            }, history)
         }
+        val pages = rememberSaveableStateHolder()
         val p = nav.current
         val tab = p.kind == "teams" || p.kind == "messages"
         BackHandler(!tab) { nav.back() }
@@ -134,12 +166,12 @@ fun SocialScreen(
         Surface(
             modifier =
                 Modifier.fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .then(if (p.kind == "positions") Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
                     .padding(bottom = if (tab) 84.dp else 0.dp),
-            color = MaterialTheme.colorScheme.background,
+            color = if (p.kind == "teampanel" && Api.userId != null && !Api.guest)
+                Color.Transparent else MaterialTheme.colorScheme.background,
         ) {
-            key(p) {
+            pages.SaveableStateProvider("${history.size}/${p.kind}/${p.id}") {
                 if (
                     (Api.userId == null || Api.guest) &&
                         p.kind in
@@ -152,6 +184,8 @@ fun SocialScreen(
                                 "contacts",
                                 "notices",
                                 "place-map",
+                                "positions",
+                                "teampanel",
                             )
                 )
                     SignedOut(nav)
@@ -182,6 +216,7 @@ fun SocialScreen(
                         "join" -> JoinTeam(nav, p.id)
                         "live" -> TeamLive(nav, p.id, p.title == "invite")
                         "positions" -> Positions(nav, p.id)
+                        "teampanel" -> TeamEntrance(nav, teamCenter(p.id))
                         "place-map" -> PlacePresence(nav, p.id)
                         "plaza" -> Plaza(nav, p.id, p.title)
                         "cards" -> Cards(nav, p.id)
@@ -568,6 +603,20 @@ internal fun validId(value: String): Boolean =
 
 internal fun startPage(teams: Boolean, room: String?, destination: String?): Page {
     val invalid = Page("invalid")
+    if (room?.startsWith("mapprofile:") == true) {
+        val source = room.substringAfter(':').substringBefore(':')
+        val person = room.substringAfter(':').substringAfter(':', "")
+        return if (validId(source) && validId(person)) Page("person", person, source) else invalid
+    }
+    if (room == "teampanel") return Page("teampanel")
+    if (room?.startsWith("teampanel:") == true) {
+        val point = room.substringAfter(':')
+        return if (point.length <= 48 && teamCenter(point) != null) Page("teampanel", point) else invalid
+    }
+    if (room?.startsWith("teammap:") == true) {
+        val id = room.substringAfter(':')
+        return if (validId(id)) Page("positions", id) else invalid
+    }
     if (!room.isNullOrBlank()) return if (validId(room)) Page("room", room) else invalid
     if (destination.isNullOrBlank()) return Page(if (teams) "teams" else "messages")
     if (destination.length > 200) return invalid

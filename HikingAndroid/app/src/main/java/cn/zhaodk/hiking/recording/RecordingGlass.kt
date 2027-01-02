@@ -13,14 +13,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import cn.zhaodk.hiking.core.tr
+import cn.zhaodk.hiking.explore.TrailOverlayMap
 import kotlin.math.*
 import org.osmdroid.events.*
 import org.osmdroid.views.MapView
@@ -31,7 +30,7 @@ internal data class MapGlass(
 )
 
 /** Tint the controls with the currently displayed map. A downsampled image lives only in RAM. */
-private fun MapView.material(showPreview: Boolean): MapGlass {
+private fun MapView.material(showPreview: Boolean, base: Bitmap? = null): MapGlass {
     val factor = 192f / width
     val bitmap =
         Bitmap.createBitmap(
@@ -41,6 +40,7 @@ private fun MapView.material(showPreview: Boolean): MapGlass {
         )
     try {
         val paper = android.graphics.Canvas(bitmap)
+        if (base != null) paper.drawBitmap(base, null, android.graphics.Rect(0, 0, bitmap.width, bitmap.height), null)
         paper.scale(factor, factor)
         draw(paper)
         var red = 0
@@ -105,13 +105,21 @@ internal fun rememberMapGlass(host: MapView?, layer: Int, active: Boolean): MapG
         )
         map.invalidate()
         var initialized = false
+        var disposed = false
+        var request = 0
         val sample = Runnable {
             if (map.isAttachedToWindow && map.height > 0 && map.width > 0) {
-                runCatching { map.material(!active) }
-                    .onSuccess {
-                        material = it
-                        initialized = true
-                    }
+                val id = ++request
+                fun accept(image: Bitmap?) {
+                    if (disposed || id != request || !map.isAttachedToWindow) return
+                    runCatching { map.material(!active, image) }
+                        .onSuccess {
+                            material = it
+                            initialized = true
+                        }
+                }
+                val layer = (map as? TrailOverlayMap)?.amap
+                if (layer != null) layer.preview { accept(it) } else accept(null)
             }
         }
         val listener =
@@ -133,6 +141,7 @@ internal fun rememberMapGlass(host: MapView?, layer: Int, active: Boolean): MapG
         map.postDelayed(sample, 1500)
         map.postDelayed(sample, 4000)
         onDispose {
+            disposed = true
             map.removeMapListener(listener)
             map.removeCallbacks(sample)
         }
@@ -165,6 +174,7 @@ internal fun RecordingLayerPreview(material: MapGlass, layer: Int, open: () -> U
                 when (layer) {
                     1 -> tr("卫星", "Satellite")
                     2 -> tr("离线", "Offline")
+                    3 -> tr("混合", "Hybrid")
                     else -> tr("标准", "Standard")
                 },
                 Modifier.align(Alignment.BottomEnd)
@@ -213,43 +223,6 @@ internal fun RecordingOption(icon: ImageVector, title: String, detail: String, c
                 color = Ink.copy(.5f),
             )
             Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp), tint = Ink)
-        }
-    }
-}
-
-/** Let the drawer consume vertical motion before the scroll view, except at its top detent. */
-@Composable
-internal fun drawerScroll(
-    level: Int,
-    state: ScrollState,
-    change: (Int) -> Unit,
-): NestedScrollConnection {
-    val threshold = with(LocalDensity.current) { 21.dp.toPx() }
-    val apply by rememberUpdatedState(change)
-    val current by rememberUpdatedState(level)
-    return remember(threshold, state) {
-        object : NestedScrollConnection {
-            var moved = 0f
-            var changed = false
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || state.value > 0) return Offset.Zero
-                if (changed) return Offset(0f, available.y)
-                if (available.y < 0 && current == 2 || available.y > 0 && current == 0)
-                    return Offset.Zero
-                moved += available.y
-                if (abs(moved) > threshold) {
-                    apply((current + if (moved < 0) 1 else -1).coerceIn(0, 2))
-                    changed = true
-                }
-                return Offset(0f, available.y)
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                moved = 0f
-                changed = false
-                return Velocity.Zero
-            }
         }
     }
 }

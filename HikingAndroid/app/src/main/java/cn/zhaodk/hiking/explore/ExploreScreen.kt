@@ -27,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.*
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import cn.zhaodk.hiking.core.Api
+import cn.zhaodk.hiking.core.MapRecordingEntry
 import cn.zhaodk.hiking.core.tr
 import cn.zhaodk.hiking.recording.HistoryScreen
 import cn.zhaodk.hiking.recording.Store
@@ -95,6 +98,7 @@ internal data class TrailActions(
     val room: ((String) -> Unit)?,
     val plan: ((String) -> Unit)?,
     val profile: (() -> Unit)?,
+    val mapRecord: ((MapRecordingEntry) -> Unit)? = null,
 )
 
 @Composable
@@ -104,6 +108,9 @@ fun ExploreScreen(
     onRoom: (String) -> Unit,
     onPlan: (String) -> Unit,
     onChrome: (Boolean) -> Unit,
+    onMapRecord: ((MapRecordingEntry) -> Unit)? = null,
+    initialDestinationId: String? = null,
+    onExitLive: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -113,7 +120,11 @@ fun ExploreScreen(
     val owner = Api.userId.orEmpty()
     val source = remember(owner) { RouteStore(context) }
     LaunchedEffect(source) { source.reconcile() }
-    val actions = TrailActions(onRecord, onRoom, onPlan, onProfile)
+    val actions = TrailActions(onRecord, onRoom, onPlan, onProfile, onMapRecord)
+    if (initialDestinationId != null) {
+        DestinationMapPage(initialDestinationId, source, actions, onChrome) { onExitLive?.invoke() }
+        return
+    }
     val prefs =
         remember(owner) {
             context.getSharedPreferences("search-${Api.baseUrl.hashCode()}-$owner", 0)
@@ -131,6 +142,8 @@ fun ExploreScreen(
             )
         }
     var stop by rememberSaveable { mutableStateOf(Stop.Map) }
+    var beforeSearch by rememberSaveable { mutableStateOf(Stop.Map) }
+    var requestInput by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf(false) }
     var term by rememberSaveable { mutableStateOf("") }
     var history by
@@ -149,11 +162,11 @@ fun ExploreScreen(
         if (text.isNotEmpty()) saveHistory((listOf(text) + history).distinct().take(20))
         focusManager.clearFocus()
     }
-    var selected by remember { mutableStateOf<Group?>(null) }
-    var parent by remember { mutableStateOf<Group?>(null) }
-    var choices by remember { mutableStateOf<List<Group>>(emptyList()) }
-    var place by remember { mutableStateOf<Place?>(null) }
-    var route by remember { mutableStateOf<Route?>(null) }
+    var selected by remember(owner) { mutableStateOf<Group?>(null) }
+    var parent by remember(owner) { mutableStateOf<Group?>(null) }
+    var choices by remember(owner) { mutableStateOf<List<Group>>(emptyList()) }
+    var place by remember(owner) { mutableStateOf<Place?>(null) }
+    var route by remember(owner) { mutableStateOf<Route?>(null) }
     var saved by remember { mutableStateOf(false) }
     var activityHistory by remember { mutableStateOf(false) }
     var distance by rememberSaveable { mutableStateOf(Distance.All) }
@@ -164,6 +177,7 @@ fun ExploreScreen(
     var view by remember { mutableStateOf<MapViewport?>(null) }
     var bound by remember { mutableStateOf<MapViewport?>(null) }
     var manualMove by remember { mutableStateOf(false) }
+    var mapLimit by remember { mutableDoubleStateOf(19.0) }
     var focus by
         remember(owner) {
             val age = System.currentTimeMillis() - prefs.getLong("date", 0L)
@@ -175,8 +189,19 @@ fun ExploreScreen(
                 else null
             )
         }
+    // Resolve once per account. Any touch, explicit navigation or saved camera wins
+    // over a delayed location fix and a late map-window response.
+    var opening by remember(owner) {
+        mutableStateOf(focus == null && region.isBlank() && !search && stop == Stop.Map)
+    }
+    var homeCamera by remember { mutableStateOf<MapFocus?>(null) }
+    var previewCamera by remember { mutableStateOf<MapFocus?>(null) }
+    var showNearby by rememberSaveable { mutableStateOf(true) }
     var live by remember(owner) { mutableStateOf<Group?>(null) }
-    var position by remember { mutableStateOf<LatLon?>(null) }
+    val nearby = rememberNearbyTeams(showNearby && !search && live == null && place == null && route == null, view) { _, room ->
+        onRoom("teammap:$room")
+    }
+    var position by remember(owner) { mutableStateOf<LatLon?>(null) }
     var locating by remember { mutableStateOf(false) }
     var locateError by remember { mutableStateOf(false) }
     var requested by remember { mutableIntStateOf(0) }
@@ -186,6 +211,7 @@ fun ExploreScreen(
             if (context.canLocate()) requested++ else locateError = true
         }
     fun locate() {
+        opening = false
         if (context.canLocate()) requested++
         else {
             context.markLocationRequested()
@@ -201,6 +227,7 @@ fun ExploreScreen(
         focusBounds(points, displayWidth, displayHeight, bottom, maxZoom)?.let { focus = it }
     }
     fun selectGroup(group: Group) {
+        opening = false
         if (group.place != null) {
             choices = emptyList()
             if (search) commitSearch()
@@ -208,6 +235,8 @@ fun ExploreScreen(
             live = group
             return
         }
+        if (search) commitSearch()
+        if (selected == null) previewCamera = view?.let { MapFocus(it.center, it.zoom) }
         selected = group
         parent = null
         choices = emptyList()
@@ -217,23 +246,32 @@ fun ExploreScreen(
         if (points.isNotEmpty())
             frame(
                 points,
-                if (group.routes.size == 1) 330 else 382,
+                if (search) 234 else if (group.routes.size == 1) 330 else 382,
                 if (points.size == 1) 12.0 else 16.0,
             )
     }
     fun closePreview() {
+        if (selected != null) focus = previewCamera ?: focus
+        if (search && selected != null) stop = Stop.Preview
         selected = parent
         parent = null
+        previewCamera = null
     }
     fun reset() {
+        opening = false
         parent = null
         selected = null
         focus = MapFocus(35.0 to 104.0, 3.0)
         prefs.edit().remove("date").apply()
     }
     fun closeSearch() {
+        if (!search) return
+        focus = homeCamera ?: focus
+        previewCamera = null
+        homeCamera = null
         search = false
-        stop = Stop.Map
+        choices = emptyList()
+        stop = beforeSearch
         selected = null
         parent = null
         term = ""
@@ -249,12 +287,14 @@ fun ExploreScreen(
         if (search) commitSearch()
         place = item
     }
-    val list = rememberLazyListState()
+    val browseList = rememberLazyListState()
+    val searchList = rememberLazyListState()
+    val list = if (search) searchList else browseList
     val hidden =
         live != null || search || place != null || route != null || saved || activityHistory
     LaunchedEffect(hidden) { onChrome(!hidden) }
     DisposableEffect(Unit) { onDispose { onChrome(true) } }
-    LaunchedEffect(requested) {
+    LaunchedEffect(requested, owner) {
         if (requested == 0 && (focus != null || region.isNotBlank() || !context.canLocate()))
             return@LaunchedEffect
         locating = true
@@ -264,8 +304,12 @@ fun ExploreScreen(
             if (requested != 0) locateError = true
         } else {
             position = fix
-            if (requested != 0) closeSearch()
-            if (requested != 0 || (!manualMove && focus == null))
+            if (requested != 0) {
+                closeSearch()
+                stop = Stop.Map
+                selected = null
+            }
+            if (requested != 0 || (opening && !manualMove && focus == null && !hidden))
                 focus =
                     homeFrame(
                         fix,
@@ -294,21 +338,30 @@ fun ExploreScreen(
     val currentLayer = if (search) scopeLayer else layer
     val window = if (fitRegion) Window.world else view?.let { Window.from(it) } ?: Window.world
     val areaParam = if (region.isEmpty()) "" else "&region=${Uri.encode(region)}"
+    val query = if (search && term.isNotBlank()) "q=${Uri.encode(term.trim())}&limit=20$areaParam" else ""
+    val destinations = key(owner) { rememberPlaceResults(query) }
+    // The loaded area can remain on screen while the camera moves. An account or
+    // filter change must start with a fresh page, including the pagination cursor.
+    val browseFilters = "&distance=${distance.parameter}&layer=${layer.parameter}$areaParam"
     val key =
         when {
             search && term.isBlank() -> ""
-            search -> "hiking/routes/?q=${Uri.encode(term.trim())}&limit=20&explore=true$areaParam"
+            search -> "hiking/routes/?$query"
             else ->
-                "hiking/map-window/?${window.query}&distance=${distance.parameter}&layer=${layer.parameter}$areaParam"
+                "hiking/map-window/?${window.query}$browseFilters"
         }
-    var data by remember { mutableStateOf(Discovery()) }
+    val browsePage = remember(owner, browseFilters) { mutableStateOf(Discovery()) }
+    val searchPage = remember(owner) { mutableStateOf(Discovery()) }
+    var data by if (search) searchPage else browsePage
     var busy by remember { mutableStateOf(false) }
     var loadingMore by remember(key) { mutableStateOf(false) }
     var failed by remember(key) { mutableStateOf(false) }
     var cached by remember(key) { mutableStateOf(false) }
-    var pageKey by remember { mutableStateOf("") }
-    var next by remember(key) { mutableStateOf("") }
-    LaunchedEffect(key, refresh, next) {
+    val browseKey = remember(owner, browseFilters) { mutableStateOf("") }
+    val searchKey = remember(owner) { mutableStateOf("") }
+    var pageKey by if (search) searchKey else browseKey
+    var next by remember(owner, key) { mutableStateOf("") }
+    LaunchedEffect(owner, key, refresh, next) {
         failed = false
         busy = false
         loadingMore = false
@@ -318,23 +371,27 @@ fun ExploreScreen(
             return@LaunchedEffect
         }
         val more = next.isNotEmpty()
-        if (more) loadingMore = true else busy = true
+        // Retain the browsing page and its scroll position while search has its own session.
+        if (more) loadingMore = true else busy = pageKey != key
         try {
             if (!more) {
-                list.requestScrollToItem(0)
                 delay(280)
             }
             val path = key + if (more) "&cursor=${Uri.encode(next)}" else ""
             val result =
                 source.page(path, refresh != 0) { old ->
-                    if (!more) {
+                    currentCoroutineContext().ensureActive()
+                    // A stale empty cache entry must not flash between two populated pages.
+                    if (!more && (old != Discovery() || data == Discovery())) {
                         data = old
                         pageKey = key
                         cached = true
                     }
                 }
             ensureActive()
-            data = if (more) data.extend(result) else result
+            data = if (more) data.extend(result).let {
+                if (it.cursor == next) it.copy(cursor = "") else it
+            } else result
             pageKey = key
             if (fitRegion && !search) {
                 val points =
@@ -356,39 +413,65 @@ fun ExploreScreen(
             }
         }
     }
-    val visible =
-        remember(data, pageKey, key, currentLayer, distance, ordering, bound) {
-            if (pageKey != key) emptyList()
-            else
-                data
-                    .groups(currentLayer, if (search) Distance.All else distance, ordering)
-                    .mapNotNull { group ->
-                        val area = bound
-                        if (area == null || group.point?.let(area::containsPoint) == true) group
-                        else {
-                            val routes =
-                                group.routes.filter {
-                                    it.preview
-                                        .firstOrNull()
-                                        ?.firstOrNull()
-                                        ?.let(area::containsPoint) == true
-                                }
-                            val start = routes.firstOrNull()?.preview?.firstOrNull()?.firstOrNull()
-                            if (start != null) Group(group.place, routes, start) else null
-                        }
-                    }
+    LaunchedEffect(opening, key, pageKey, locating, busy, focus, hidden, stop) {
+        if (!opening) return@LaunchedEffect
+        if (hidden || stop != Stop.Map || focus != null || region.isNotBlank() || manualMove) {
+            opening = false
+            return@LaunchedEffect
         }
+        if (locating || busy || pageKey != key) return@LaunchedEffect
+        if (window.overview) {
+            initialDensityFocus(data, focus, position, manualMove)?.let { focus = it }
+        }
+        opening = false
+    }
+    val hits = destinations.items
+    val visible = remember(data, pageKey, key, currentLayer, distance, ordering, bound, hits) {
+        when {
+            search -> searchGroups(hits, if (pageKey == key) data.routes else emptyList(), currentLayer, bound)
+            // The drawer checks pageKey before listing rows. Keep map overlays
+            // and their hit targets together until the new response replaces them.
+            else -> data.groups(currentLayer, distance, ordering)
+        }
+    }
+    // An area filter may exclude every row on the first page. Keep the two cursors independent.
+    LaunchedEffect(bound, currentLayer, query, destinations.cursor, destinations.busy) {
+        if (bound != null && currentLayer != Layer.Routes && !destinations.busy &&
+            !destinations.failed && destinations.cursor.isNotBlank()) destinations.more()
+    }
+    LaunchedEffect(bound, currentLayer, key, pageKey, data.cursor, loadingMore, failed) {
+        if (bound != null && currentLayer != Layer.Places && pageKey == key && !loadingMore &&
+            !failed && data.cursor.isNotBlank()) next = data.cursor
+    }
     val clusters =
         remember(visible, view?.zoom, selected) {
             if (selected == null) cluster(visible, view?.zoom ?: 3.0) else emptyList()
         }
+    val densityPins = remember(data.clusters, view?.zoom) {
+        densityBadges(data.clusters, view?.zoom ?: 3.0)
+    }
+    val palette = remember(owner) { BrowsePalette() }
+    val inks = remember(clusters, search, view) {
+        if (search) emptyMap() else palette.assign(clusters.mapNotNull { pin ->
+            if (view?.containsPoint(pin.point) == false) return@mapNotNull null
+            val route = pin.groups.singleOrNull()?.takeIf { it.place == null }?.routes?.singleOrNull()
+            route?.version?.let { it to pin.point }
+        })
+    }
     val pins =
-        remember(clusters, data, pageKey, key, selected) {
-            if (pageKey != key || selected != null) emptyList()
-            else data.clusters + clusters.map { it.mapPin() }
+        remember(clusters, densityPins, search, selected, inks) {
+            when {
+                selected != null -> routeEndpoints(selected?.routes?.singleOrNull()?.preview.orEmpty())
+                search -> clusters.map { it.mapPin() }
+                else -> densityPins + clusters.map { cluster ->
+                    val pin = cluster.mapPin()
+                    val version = cluster.groups.singleOrNull()?.routes?.singleOrNull()?.version
+                    if (pin.color == null) pin else pin.copy(color = inks[version] ?: pin.color)
+                }
+            }
         }
     val overlays =
-        remember(clusters, selected, search, visible) {
+        remember(clusters, selected, search, visible, inks) {
             selected?.routes
                 ?: if (search) visible.flatMap { it.routes }
                 else
@@ -397,14 +480,20 @@ fun ExploreScreen(
                             .singleOrNull()
                             ?.takeIf { group -> group.place == null }
                             ?.routes
-                            ?.firstOrNull()
+                            ?.singleOrNull()
+                            ?.takeIf { route -> route.version in inks }
                     }
         }
+    val hitLines = remember(overlays) { overlays.flatMap { item -> item.preview.map { item.version to it } } }
     val paths = remember(overlays) { overlays.flatMap { it.preview } }
     val colors =
-        remember(overlays) { overlays.flatMap { route -> route.preview.map { route.color } } }
-    LaunchedEffect(pageKey, scopeLayer) {
-        if (search && key == pageKey && bound == null && selected == null && visible.isNotEmpty()) {
+        remember(overlays, inks) {
+            overlays.flatMap { route -> route.preview.map { inks[route.version] ?: route.color } }
+        }
+    val searchReady = (scopeLayer == Layer.Routes || !destinations.busy) &&
+        (scopeLayer == Layer.Places || pageKey == key || failed)
+    LaunchedEffect(key, scopeLayer, searchReady, bound) {
+        if (search && searchReady && bound == null && selected == null && visible.isNotEmpty()) {
             frame(
                 visible.mapNotNull { it.point } +
                     visible.flatMap { it.routes.flatMap { route -> route.preview.flatten() } },
@@ -430,13 +519,19 @@ fun ExploreScreen(
             stop,
             {
                 stop = it
-                if (it != Stop.Map) selected = null
+                if (search && it != Stop.List) focusManager.clearFocus()
+                if (it != Stop.Map) {
+                    if (search && selected != null) focus = previewCamera ?: focus
+                    selected = null
+                    previewCamera = null
+                }
             },
             search,
             list,
+            resetKey = if (search) Triple(key, scopeLayer, bound) else Triple(key, ordering, refresh),
             header = {
                 val active = selected
-                if (active != null && stop == Stop.Map) {
+                if (active != null && stop == Stop.Map && !search) {
                     PreviewCard(
                         active,
                         source,
@@ -456,12 +551,20 @@ fun ExploreScreen(
                         {
                             term = it
                             bound = null
+                            selected = null
+                            previewCamera = null
                         },
                         ::closeSearch,
-                        ::commitSearch,
+                        { commitSearch(); selected = null; stop = Stop.List },
+                        { selected = null; previewCamera = null; stop = Stop.List },
                         scopeLayer,
-                        { scopeLayer = it },
+                        { scopeLayer = it; selected = null; previewCamera = null },
+                        requestInput,
+                        { requestInput = false },
                     )
+                    active?.routes?.singleOrNull()?.let { item ->
+                        SearchPreview(item, { openRoute(item) }, ::closePreview)
+                    }
                 } else {
                     if (draft && stop == Stop.Map)
                         TextButton({ onRecord(emptyList()) }, Modifier.fillMaxWidth()) {
@@ -478,6 +581,10 @@ fun ExploreScreen(
                                 if (isSystemInDarkTheme()) Color(0xff2d2d30) else Color(0xffdedee0)
                             )
                             .clickable {
+                                homeCamera = view?.let { MapFocus(it.center, it.zoom) }
+                                beforeSearch = stop
+                                opening = false
+                                requestInput = true
                                 search = true
                                 stop = Stop.List
                             }
@@ -498,7 +605,11 @@ fun ExploreScreen(
                     }
                 }
             },
-            content = {
+            content = { moving ->
+                val rows = stableWhileMoving(
+                    moving, ResultsSnapshot(visible, data, pageKey == key, busy, failed, cached, loadingMore,
+                        destinations.busy, destinations.failed, destinations.cursor.isNotBlank()),
+                )
                 val retry = {
                     next = ""
                     refresh++
@@ -508,7 +619,8 @@ fun ExploreScreen(
                     LazyColumn(
                         Modifier.fillMaxSize().imePadding(),
                         state = list,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        overscrollEffect = null,
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 76.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         if (search && term.isBlank()) {
@@ -547,29 +659,68 @@ fun ExploreScreen(
                                     }
                                 }
                             }
+                        } else if (search) {
+                            if (scopeLayer != Layer.Routes) {
+                                val places = rows.visible.filter { it.place != null }
+                                if (places.isNotEmpty()) item {
+                                    Text(tr("地点", "Places"), fontWeight = FontWeight.SemiBold, color = muted())
+                                }
+                                items(places, key = { it.id }) { group ->
+                                    SearchResultRow(group, term.trim(), { openPlace(requireNotNull(group.place)) }) { selectGroup(group) }
+                                }
+                                if (rows.placesBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                                else if (rows.placesFailed || rows.morePlaces) item {
+                                    TextButton(destinations::more) {
+                                        Text(if (rows.placesFailed) tr("重试", "Retry") else tr("加载更多地点", "More places"))
+                                    }
+                                }
+                            }
+                            if (scopeLayer != Layer.Places) {
+                                val routes = rows.visible.filter { it.place == null }
+                                if (routes.isNotEmpty()) item {
+                                    Text(tr("线路", "Routes"), fontWeight = FontWeight.SemiBold, color = muted())
+                                }
+                                items(routes, key = { it.id }) { group ->
+                                    SearchResultRow(group, term.trim(), { openRoute(group.routes.single()) }) { selectGroup(group) }
+                                }
+                                if (rows.busy || rows.loadingMore) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                                else if (rows.failed || rows.matches && rows.data.cursor.isNotEmpty()) item {
+                                    TextButton({
+                                        if (rows.failed) refresh++ else next = rows.data.cursor
+                                    }) {
+                                        Text(if (rows.failed) tr("重试", "Retry") else tr("加载更多线路", "More routes"))
+                                    }
+                                }
+                            }
+                            if (rows.visible.isEmpty() && searchReady &&
+                                (scopeLayer == Layer.Places || !rows.failed && !rows.loadingMore && rows.data.cursor.isEmpty()) &&
+                                (scopeLayer == Layer.Routes || !rows.placesFailed && !rows.morePlaces)) item {
+                                Text(tr("当前范围暂无结果", "No results in this area"), color = muted())
+                                if (bound != null) TextButton({ bound = null }) { Text(tr("清除范围", "Clear area")) }
+                            }
                         } else {
-                            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                            if (cached)
+                            if (rows.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            if (rows.cached)
                                 item {
                                     Text(tr("显示本地缓存", "Showing cached results"), color = muted())
                                 }
-                            if (failed)
+                            if (rows.failed)
                                 item {
                                     TextButton(retry) {
                                         Text(tr("加载失败，重试", "Unable to load. Retry"))
                                     }
                                 }
-                            if (pageKey == key && !busy) {
+                            if (rows.matches && !rows.busy) {
                                 item {
                                     ResultHeader(
-                                        visible,
-                                        data,
+                                        rows.visible,
+                                        rows.data,
                                         ordering,
                                         { ordering = it },
                                         distance,
-                                        if (search) null else { d -> distance = d },
+                                        { d -> distance = d },
                                     )
-                                    if (data.clusters.isNotEmpty())
+                                    if (rows.data.clusters.isNotEmpty())
                                         Text(
                                             tr(
                                                 "放大地图或点按聚合标记查看附近线路",
@@ -578,7 +729,7 @@ fun ExploreScreen(
                                             color = muted(),
                                         )
                                     else if (
-                                        visible.isEmpty() && !failed && data.cursor.isBlank()
+                                        rows.visible.isEmpty() && !rows.failed && rows.data.cursor.isBlank()
                                     ) {
                                         Text(
                                             tr("当前范围暂无结果", "No results in this area"),
@@ -595,76 +746,78 @@ fun ExploreScreen(
                                         }
                                     }
                                 }
-                                items(visible, key = { it.id }) { group ->
+                                items(rows.visible, key = { it.id }) { group ->
                                     GroupCard(
                                         group,
                                         source,
                                         actions,
                                         ::openRoute,
                                         ::openPlace,
-                                        { selectGroup(group) },
-                                        search,
+                                        {
+                                            val single = group.routes.singleOrNull()
+                                            selectGroup(if (single != null && layer != Layer.Places)
+                                                Group(null, listOf(single)) else group)
+                                        },
+                                        false,
                                     )
                                 }
-                                if (data.cursor.isNotEmpty())
+                                if (rows.data.cursor.isNotEmpty())
                                     item {
                                         TextButton(
                                             {
-                                                if (next == data.cursor) refresh++
-                                                else next = data.cursor
+                                                if (next == rows.data.cursor) refresh++
+                                                else next = rows.data.cursor
                                             },
-                                            enabled = !loadingMore,
+                                            enabled = !rows.loadingMore,
                                         ) {
                                             Text(
-                                                if (loadingMore) tr("正在加载", "Loading")
+                                                if (rows.loadingMore) tr("正在加载", "Loading")
                                                 else tr("加载更多", "Load more")
                                             )
                                         }
                                     }
                             }
-                            if (!search) {
-                                item { HomePlans(actions, refresh, region) }
-                                item {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Box(Modifier.weight(1f)) {
-                                            ActionRow(
-                                                tr("记录徒步", "Record"),
-                                                Icons.Outlined.Hiking,
-                                                { onRecord(emptyList()) },
-                                            )
-                                        }
-                                        Box(Modifier.weight(1f)) {
-                                            ActionRow(
-                                                tr("活动历史", "History"),
-                                                Icons.Outlined.History,
-                                                { activityHistory = true },
-                                            )
-                                        }
+                            item { HomePlans(actions, refresh, region, moving) }
+                            item {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.weight(1f)) {
+                                        ActionRow(
+                                            tr("记录徒步", "Record"),
+                                            Icons.Outlined.Hiking,
+                                            { onRecord(emptyList()) },
+                                        )
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        ActionRow(
+                                            tr("活动历史", "History"),
+                                            Icons.Outlined.History,
+                                            { activityHistory = true },
+                                        )
                                     }
                                 }
-                                item {
-                                    ActionRow(
-                                        tr("收藏与离线线路", "Saved and offline routes"),
-                                        Icons.Outlined.Download,
-                                        { saved = true },
-                                    )
-                                }
-                                item {
-                                    TextButton(retry, Modifier.fillMaxWidth()) {
-                                        Text(tr("刷新首页", "Refresh"))
-                                    }
+                            }
+                            item {
+                                ActionRow(
+                                    tr("收藏与离线线路", "Saved and offline routes"),
+                                    Icons.Outlined.Download,
+                                    { saved = true },
+                                )
+                            }
+                            item {
+                                TextButton(retry, Modifier.fillMaxWidth()) {
+                                    Text(tr("刷新首页", "Refresh"))
                                 }
                             }
                         }
                     }
                 }
             },
-        ) { inset ->
+        ) { inset, liveInset ->
             TrailMap(
                 Modifier.fillMaxSize(),
                 lines = paths,
                 lineColors = colors,
-                pins = pins,
+                pins = pins + nearby.pins,
                 location = position,
                 forestLocation = true,
                 focus = focus,
@@ -678,6 +831,8 @@ fun ExploreScreen(
                     map.setOnTouchListener { _, event ->
                         when (event.actionMasked) {
                             android.view.MotionEvent.ACTION_DOWN -> {
+                                opening = false
+                                if (map.isAnimating) map.controller.stopAnimation(false)
                                 startX = event.x
                                 startY = event.y
                             }
@@ -692,28 +847,35 @@ fun ExploreScreen(
                     }
                 },
                 onWindow = { view = it },
-                onTap = { closePreview() },
-                onPin = { id ->
-                    val cluster = data.clusters.firstOrNull { it.id == id }
+                onZoomLimit = { mapLimit = it },
+                animateFocus = true,
+                previewStrokes = !search && selected == null,
+                onTap = { point ->
+                    val hit = closestTrack(point, view?.zoom ?: 3.0, hitLines)
+                    val match = hit?.let { id -> visible.firstOrNull { group -> group.routes.any { it.version == id } } }
+                    if (hit == null) closePreview()
+                    else if (match != null && selected == null) selectGroup(match)
+                },
+                onPin = tap@{ id ->
+                    if (nearby.select(id)) return@tap
+                    val cluster = densityPins.firstOrNull { it.id == id }
                     if (cluster != null) {
-                        focus =
-                            MapFocus(cluster.point, ((view?.zoom ?: 3.0) + 3.0).coerceAtMost(18.0))
+                        focus = densityFocus(cluster.point, view?.zoom ?: 3.0, displayWidth, displayHeight, inset.value.toInt())
                     } else {
                         val near = clusters.firstOrNull { it.id == id }
                         if (near != null)
                             when {
                                 near.groups.size == 1 -> selectGroup(near.groups.first())
-                                near.tightlyGrouped() -> choices = near.groups
-                                else ->
-                                    frame(
-                                        near.groups.mapNotNull { it.point },
-                                        inset.value.toInt() + 24,
-                                        18.0,
-                                    )
+                                else -> {
+                                    val target = near.expansion(view?.zoom ?: 3.0, mapLimit, displayWidth,
+                                        displayHeight, inset.value.toInt() + 24)
+                                    if (target == null) choices = near.groups else focus = target
+                                }
                             }
                     }
                 },
-                attributionBottom = inset.value.roundToInt() + 4,
+                attributionBottom = 4,
+                attributionInset = liveInset,
             )
             Box(
                 Modifier.fillMaxSize()
@@ -722,10 +884,15 @@ fun ExploreScreen(
             ) {
                 if (!search) {
                     MapButton(MapControl.Account, tr("账户", "Account"), onProfile)
-                    Box(Modifier.align(Alignment.TopEnd)) {
-                        MapLayers(
+                    Row(Modifier.align(Alignment.TopEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MapButton(MapControl.Teams, tr("队伍", "Teams")) {
+                            opening = false
+                            onRoom(teamPanelTarget(view))
+                        }
+                        Box { MapLayers(
                             layer,
                             {
+                                opening = false
                                 layer = it
                                 selected = null
                             },
@@ -734,17 +901,20 @@ fun ExploreScreen(
                             ::reset,
                         ) {
                             pickRegion = true
-                        }
+                        } }
                     }
-                    if (selected == null && stop != Stop.List) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(bottom = inset + 4.dp)) {
+                    if (selected == null) {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)
+                            .graphicsLayer {
+                                translationY = -liveInset().toPx()
+                            }) {
                             MapButton(MapControl.Locate, tr("定位到我", "Locate me"), ::locate)
                         }
                     }
                 }
                 Box(Modifier.align(Alignment.TopCenter).padding(top = 6.dp)) {
                     when {
-                        search && term.isNotBlank() && stop != Stop.List ->
+                        search && term.isNotBlank() && stop != Stop.List && selected == null ->
                             Button({
                                 bound =
                                     if (bound == null)
@@ -836,7 +1006,7 @@ fun ExploreScreen(
         )
     live?.let { group ->
         key(group.id, owner) {
-            LivePlace(group, source, actions, tile, ::openPlace, ::openRoute) {
+            LivePlace(group, source, actions, tile, ::openPlace, ::openRoute, showNearby, { showNearby = it }) {
                 view?.let { focus = MapFocus(it.center, it.zoom) }
                 live = null
             }
@@ -926,8 +1096,11 @@ private fun SearchBox(
     change: (String) -> Unit,
     cancel: () -> Unit,
     submit: () -> Unit,
+    focus: () -> Unit,
     layer: Layer,
     select: (Layer) -> Unit,
+    requestInput: Boolean,
+    didRequest: () -> Unit,
 ) {
     val input = remember { FocusRequester() }
     Row(
@@ -947,7 +1120,7 @@ private fun SearchBox(
             BasicTextField(
                 text,
                 { change(it.take(120)) },
-                Modifier.weight(1f).focusRequester(input),
+                Modifier.weight(1f).focusRequester(input).onFocusChanged { if (it.isFocused) focus() },
                 textStyle =
                     LocalTextStyle.current.copy(
                         color = MaterialTheme.colorScheme.onSurface,
@@ -980,7 +1153,13 @@ private fun SearchBox(
                 select(Layer.entries[it])
             }
         }
-    LaunchedEffect(Unit) { input.requestFocus() }
+    // Returning from a live map must not reopen the keyboard and force the drawer to .List.
+    LaunchedEffect(requestInput) {
+        if (requestInput) {
+            input.requestFocus()
+            didRequest()
+        }
+    }
 }
 
 @Composable
@@ -1039,6 +1218,7 @@ private fun MapLayers(
             )
         }
         HorizontalDivider()
+        MapProviderChoice(menu = true) { open = false }
         val types =
             listOf(
                 tr("标准地图", "Standard map"),
@@ -1148,7 +1328,31 @@ private fun ResultHeader(
 }
 
 @Composable
-private fun HomePlans(actions: TrailActions, refresh: Int, region: String) {
+private fun <T> stableWhileMoving(moving: State<Boolean>, latest: T): T {
+    val last = remember(moving) { mutableStateOf(latest) }
+    val current by rememberUpdatedState(latest)
+    val presented by remember(moving) {
+        derivedStateOf { if (moving.value) last.value else current }
+    }
+    SideEffect { if (!moving.value) last.value = latest }
+    return presented
+}
+
+private data class ResultsSnapshot(
+    val visible: List<Group>,
+    val data: Discovery,
+    val matches: Boolean,
+    val busy: Boolean,
+    val failed: Boolean,
+    val cached: Boolean,
+    val loadingMore: Boolean,
+    val placesBusy: Boolean,
+    val placesFailed: Boolean,
+    val morePlaces: Boolean,
+)
+
+@Composable
+private fun HomePlans(actions: TrailActions, refresh: Int, region: String, moving: State<Boolean>) {
     val owner = Api.userId
     val personal by
         produceState(emptyList<JSONObject>(), owner, refresh) {
@@ -1206,7 +1410,52 @@ private fun HomePlans(actions: TrailActions, refresh: Int, region: String) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Group(tr("我的行程", "My plans"), personal)
-        Group(tr("同行招募", "Open hikes"), public)
+        Group(tr("我的行程", "My plans"), stableWhileMoving(moving, personal))
+        Group(tr("同行招募", "Open hikes"), stableWhileMoving(moving, public))
+    }
+}
+
+/** Destination chat and discovery use the same map as an in-place home visit. */
+@Composable
+private fun DestinationMapPage(
+    destinationId: String,
+    store: RouteStore,
+    actions: TrailActions,
+    chrome: (Boolean) -> Unit,
+    exit: () -> Unit,
+) {
+    var retry by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    var group by remember(destinationId) { mutableStateOf<Group?>(null) }
+    var detail by remember { mutableStateOf<Place?>(null) }
+    var route by remember { mutableStateOf<Route?>(null) }
+    var nearby by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) { chrome(false) }
+    DisposableEffect(Unit) { onDispose { chrome(true) } }
+    LaunchedEffect(destinationId, retry) {
+        failed = false
+        try {
+            val id = java.util.UUID.fromString(destinationId).toString()
+            val place = Api.get("hiking/spatial-catalog/?destinations=$id").rows().single { it.text("id") == id }
+            group = Group(Place(place), emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val current = group
+    if (current == null) {
+        BackHandler(onBack = exit)
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(14.dp, 6.dp)) {
+            RoundAction(Icons.Outlined.Close, tr("退出现场", "Close"), exit, 46)
+            if (failed) TextButton({ retry++ }, Modifier.align(Alignment.Center)) {
+                Text(tr("加载失败，重试", "Couldn't load. Retry"))
+            } else CircularProgressIndicator(Modifier.align(Alignment.Center))
+        }
+    } else {
+        LivePlace(current, store, actions, 0, { detail = it }, { route = it }, nearby, { nearby = it }, exit)
+        detail?.let { PlaceDetail(it, store, actions, { detail = null }, { route = it }) }
+        route?.let { RouteDetail(it, store, actions, { route = null }) }
     }
 }

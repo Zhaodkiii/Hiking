@@ -116,6 +116,7 @@ private fun Context.cacheBytes(): List<Long> {
 internal fun SettingsPage(screen: String, back: () -> Unit, push: (String) -> Unit) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
+    val privacyPolicy = cn.zhaodk.hiking.explore.rememberPrivacyPolicy()
     val scope = rememberCoroutineScope()
     val session by Api.session.collectAsState()
     val owner = session?.optString("user_id")?.takeUnless { Api.guest }
@@ -455,7 +456,7 @@ internal fun SettingsPage(screen: String, back: () -> Unit, push: (String) -> Un
                     )
                     OptionsGroup("") {
                         Setting(Icons.Outlined.Description, "用户协议") { uri.openUri(terms) }
-                        Setting(Icons.Outlined.Lock, "隐私政策", last = true) { uri.openUri(policy) }
+                        Setting(Icons.Outlined.Lock, "隐私政策", last = true) { privacyPolicy() }
                     }
                     if (session != null && owner == null)
                         TextButton({ confirm = true }, Modifier.fillMaxWidth()) {
@@ -503,7 +504,7 @@ internal fun SettingsPage(screen: String, back: () -> Unit, push: (String) -> Un
                     }
                     OptionsGroup("关于") {
                         Setting(Icons.Outlined.Description, "用户协议") { uri.openUri(terms) }
-                        Setting(Icons.Outlined.Lock, "隐私政策") { uri.openUri(policy) }
+                        Setting(Icons.Outlined.Lock, "隐私政策") { privacyPolicy() }
                         Setting(
                             Icons.Outlined.Landscape,
                             "关于 在路上",

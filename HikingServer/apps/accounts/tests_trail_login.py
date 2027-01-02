@@ -33,6 +33,13 @@ class TrailLoginTests(APITestCase):
             "/api/v1/" + path + "/", {**self.device, **data}, format="json"
         )
 
+    def setUp(self):
+        super().setUp()
+        # The in-memory mail backend needs no DNS. A slow hostname lookup when
+        # generating Message-ID can otherwise outlast the entire OTP cooldown.
+        self.enterContext(patch("django.core.mail.utils.DNS_NAME", "localhost"))
+        self.enterContext(patch("django.core.mail.message.DNS_NAME", "localhost"))
+
     def test_email_delivery_login_and_replay(self):
         email = "hiker@example.com"
         sent = self.post("otp/email/request", email=email)
@@ -76,11 +83,11 @@ class TrailLoginTests(APITestCase):
         )
         NotificationCenterService.execute_email_otp_intent(**event.payload)
         code = re.search(r"\b\d{6}\b", mail.outbox[0].body).group()
-        self.assertNotEqual(
+        self.assertEqual(
             self.post(
                 "otp/email/request", email=email, device_id="other-device"
             ).status_code,
-            200,
+            429,
         )
         response = self.post(
             "otp/email/verify",

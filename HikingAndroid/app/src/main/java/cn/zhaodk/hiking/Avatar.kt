@@ -224,6 +224,24 @@ internal suspend fun warmPortrait(context: Context) {
     }
 }
 
+// Match Portrait's 2.4x crop. Only retain a 128px thumbnail in each map's memory cache.
+internal suspend fun mapPortrait(context: Context, look: Look): Bitmap? = withContext(meshThread) {
+    runCatching {
+        val model = renderer ?: PortraitRenderer(context.applicationContext).also { renderer = it }
+        val body = model.draw(look, Pose(0f, 0f, false), null, true, null)
+        val side = (body.height / 2.4f).toInt()
+        val left = (body.width - side) / 2
+        val top = ((body.height - side) * .03f).toInt()
+        Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
+            android.graphics.Canvas(it).apply {
+                drawColor(0xffe2c197.toInt())
+                drawBitmap(body, android.graphics.Rect(left, top, left + side, top + side),
+                    android.graphics.Rect(0, 0, 128, 128), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            }
+        }
+    }.getOrNull()
+}
+
 private class PortraitRenderer(context: Context) {
     private val width = 416
     private val height = 640

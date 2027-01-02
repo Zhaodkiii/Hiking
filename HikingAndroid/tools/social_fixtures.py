@@ -103,3 +103,65 @@ def seed():
         if peer == friend:
             message(me, chat, "好呀，我们一起拍照吧。")
             message(friend, chat, "好，我带上相机。")
+
+
+def start_scene(port=18290):
+    """Use the production scene engine with local avatars and positions only, no OSS writes."""
+    from threading import Event, Thread
+
+    from django.conf import settings
+    from django.db import connection
+    from hiking_routes.models import Destination, FieldSimulation
+    from simulator.client import Mobile
+    from simulator.scene import Scene
+
+    db = Path(connection.settings_dict["NAME"])
+    if not (settings.SETTINGS_MODULE == "hiking_server.settings.testing"
+            and connection.vendor == "sqlite" and db.name == "qa.sqlite3"
+            and db.parent.name.startswith("ontrail-android-") and not settings.PUSH_EXTERNAL_ENABLED):
+        raise RuntimeError("Local demo database required")
+
+    class LocalWalkers(Mobile):
+        # Keep the real discovery, membership, position leases and expiry. Avatar
+        # uploads and live activity files need a separate object storage service.
+        def portrait(self, actor):
+            pass
+
+        def broadcast(self, walker, session):
+            walker.points.clear()
+
+    destination = Destination.objects.get(seed_key="demo-wugongshan")
+    # Match SharingTests' verified-boundary fixture only in the disposable database.
+    # The seed uses an approximate boundary and otherwise rejects all presence samples.
+    boundary = destination.active_boundary
+    type(boundary).objects.filter(pk=boundary.pk).update(quality="verified")
+    config = FieldSimulation.objects.create(
+        destination=destination,
+        enabled=True, visitors=2, hikers=2, teams=2, anonymous=10,
+    )
+    stop = Event()
+
+    def run():
+        client = LocalWalkers(f"http://127.0.0.1:{int(port)}")
+        try:
+            scene = Scene(config, client)
+            scene.populate(stop.is_set)
+            last_errors = None
+            while not stop.wait(2):
+                scene.tick(stop.is_set)
+                if scene.errors != last_errors:
+                    last_errors = dict(scene.errors)
+                    print(f"Local scene: {len(scene.walkers)} walkers, {len(scene.groups)} teams, "
+                          f"{len(last_errors)} errors", flush=True)
+        finally:
+            client.http.close()
+            connection.close()
+
+    thread = Thread(target=run, daemon=True, name="hiking-demo-scene")
+    thread.start()
+
+    def finish():
+        stop.set()
+        thread.join(timeout=12)
+
+    return finish

@@ -516,7 +516,11 @@ internal fun Discover(nav: Navigation) {
                             MapPin(d.str("room_id"), point, d.str("name"))
                         else null
                     },
-                onPin = nav::room,
+                onPin = { roomId ->
+                    visible.firstOrNull { it.str("room_id") == roomId }?.let {
+                        nav.placeMap(it.str("id"), roomId)
+                    }
+                },
             )
             Button(
                 {
@@ -541,7 +545,7 @@ internal fun Discover(nav: Navigation) {
                         if (d.str("room_state") == "read_only") tr("只读", "Read only")
                         else d.str("region_code"),
                 ) {
-                    nav.room(d.str("room_id"))
+                    nav.placeMap(d.str("id"), d.str("room_id"))
                 }
             }
         }

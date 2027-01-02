@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import cn.zhaodk.hiking.core.Api
-import cn.zhaodk.hiking.explore.MapFocus
+import cn.zhaodk.hiking.explore.LatLon
+import cn.zhaodk.hiking.recording.Fix
 import cn.zhaodk.hiking.explore.MapPin
 import cn.zhaodk.hiking.explore.TrailMap
 import java.time.*
@@ -145,7 +146,9 @@ internal fun JoinTeam(nav: Navigation, initial: String) {
                         TextButton({ submit("status") }) { Text("刷新进度") }
                         TextButton({ submit("withdraw") }) { Text("撤回申请") }
                     }
-                    "member" -> Primary("查看我的队伍") { nav.go(Page("live", p.getString("plan_id"))) }
+                    "member" -> Primary("查看我的队伍", !load.busy) {
+                        load.launch { nav.enterTeam(p.getString("plan_id")) }
+                    }
                     "rejected" -> Text("申请未通过")
                     else -> Primary(if (isCode) "申请加入" else "查看行程", !load.busy) { submit("apply") }
                 }
@@ -371,12 +374,16 @@ internal suspend fun share(
     context: Context,
     team: JSONObject,
     minutes: Int,
+    route: () -> List<List<LatLon>> = { emptyList() },
+    onExpiry: (Instant) -> Unit = {},
+    authorized: () -> Boolean = { true },
     onStatus: (String) -> Unit,
 ) {
     val base = CHAT + "teams/${team.getString("plan_id")}/live/"
     val revision = team.getInt("member_revision")
     val owner = Api.userId ?: return
     var session: String? = null
+    if (!authorized()) return
     try {
         val input =
             obj(
@@ -392,15 +399,17 @@ internal suspend fun share(
         session = lease.getString("session_id")
         val interval = lease.optInt("interval_seconds", 60).coerceAtLeast(60) * 1000L
         val deadline = instant(lease.getString("lease_until")) ?: error("共享授权已过期")
+        val server = instant(lease.str("server_time")) ?: Instant.now()
+        val remaining = Duration.between(server, deadline).toMillis().coerceAtMost(minutes * 60_000L)
+        onExpiry(Instant.now().plusMillis(remaining))
         var sent = 0L
+        var stopped: Fix? = null
         var seq = 0L
         onStatus("等待有效 GPS 定位")
-        withTimeoutOrNull(
-            Duration.between(Instant.now(), deadline).toMillis().coerceAtMost(minutes * 60_000L)
-        ) {
+        withTimeoutOrNull(remaining) {
             locationFlow(context).collect { fix ->
                 if (
-                    Api.userId != owner ||
+                    Api.userId != owner || !authorized() ||
                         context.checkSelfPermission(ACCESS_FINE_LOCATION) != PERMISSION_GRANTED
                 )
                     throw CancellationException()
@@ -412,6 +421,15 @@ internal suspend fun share(
                         fix.time - sent < interval
                 )
                     return@collect
+                val point = Fix(fix.latitude, fix.longitude, fix.time, fix.accuracy.toDouble())
+                if (point.accuracy > 30 || (stopped?.meters(point) ?: 0.0) > 30) stopped = null
+                if (stopped == null && point.accuracy <= 30) stopped = point
+                val heading = fix.bearing.toDouble().takeIf {
+                    fix.hasBearing() && fix.speed > .8f && it >= 0 && it < 360
+                }
+                val lines = route()
+                val progress = withContext(Dispatchers.Default) { teamProgress(point, lines) }
+                if (!authorized()) throw CancellationException()
                 Api.put(
                     "$base$session/",
                     obj(
@@ -420,7 +438,10 @@ internal suspend fun share(
                         "sampled_at" to Instant.ofEpochMilli(fix.time).toString(),
                         "member_revision" to revision,
                         "point" to obj("lon" to fix.longitude, "lat" to fix.latitude),
-                        "accuracy_m" to fix.accuracy.toDouble(),
+                        "accuracy_m" to point.accuracy,
+                        "heading_deg" to heading,
+                        "progress" to progress,
+                        "stationary" to stopped?.let { point.seconds(it) >= 180 },
                     ),
                 )
                 sent = fix.time
@@ -437,145 +458,6 @@ internal suspend fun share(
                 }
             }
     }
-}
-
-@Composable
-internal fun Positions(nav: Navigation, roomId: String) {
-    val context = LocalContext.current
-    var room by remember { mutableStateOf<JSONObject?>(null) }
-    var markers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var notice by remember { mutableStateOf("") }
-    var sharing by remember { mutableIntStateOf(0) }
-    var focus by remember { mutableStateOf<MapFocus?>(null) }
-    var ask by remember { mutableIntStateOf(0) }
-    var minutes by remember { mutableIntStateOf(15) }
-    var now by remember { mutableStateOf(Instant.now()) }
-    val load = task()
-    val team = room?.optJSONObject("team")
-    val buffer = remember(roomId) { PositionAccumulator(roomId, true) }
-    LaunchedEffect(roomId) {
-        observe(roomId, positionsOnly = true) { event ->
-            buffer.frame(event)?.let { markers = it }
-            if (buffer.revoked) {
-                sharing = 0
-                room = null
-                load.problem = "队伍位置共享权限已撤销"
-                cancel()
-            }
-        }
-    }
-    val permission =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            grants ->
-            if (grants[ACCESS_FINE_LOCATION] == true) ask = minutes else notice = "未获得精确定位权限"
-        }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { sharing = 0 }
-    LaunchedEffect(roomId) {
-        while (isActive) {
-            try {
-                val current = Api.get(CHAT + "rooms/$roomId/")
-                room = current
-                val pid = current.getJSONObject("team").getString("plan_id")
-                if ("team_live" !in current.options("capabilities")) {
-                    markers = emptyList()
-                    sharing = 0
-                    load.problem = "队伍位置共享不可用"
-                    break
-                }
-                val page = Api.get(CHAT + "teams/$pid/positions/")
-                if (buffer.revoked) {
-                    room = null
-                    break
-                }
-                buffer.snapshot(page)?.let { markers = it }
-                load.problem = null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e is cn.zhaodk.hiking.core.ApiError && e.status in setOf(401, 403, 404)) {
-                    markers = emptyList()
-                    sharing = 0
-                }
-                load.problem = e.message
-            }
-            delay(10_000)
-        }
-    }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            now = Instant.now()
-            delay(1000)
-        }
-    }
-    LaunchedEffect(sharing) {
-        if (sharing > 0 && team != null) {
-            try {
-                withContext(
-                    cn.zhaodk.hiking.core.AccountScope(Api.userId ?: return@LaunchedEffect)
-                ) {
-                    share(context.applicationContext, team, sharing) { notice = it }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                notice = e.message ?: "位置共享失败"
-            } finally {
-                sharing = 0
-            }
-        }
-    }
-    val visible = markers.filter { instant(it.str("expires_at"))?.isAfter(now) == true }
-    val pins =
-        visible.map { row ->
-            val p = row.getJSONObject("point")
-            MapPin(
-                row.str("session_id"),
-                p.getDouble("lat") to p.getDouble("lon"),
-                row.optJSONObject("author")?.str("name").orEmpty(),
-            )
-        }
-    Column {
-        Bar("队友位置", nav::back)
-        load.Status()
-        TrailMap(Modifier.weight(1f).fillMaxWidth(), pins = pins, focus = focus)
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (pins.isEmpty()) "暂无队友共享位置" else "${pins.size} 位队友正在共享",
-                fontWeight = FontWeight.Bold,
-            )
-            LazyRow {
-                items(pins) { p ->
-                    TextButton({ focus = MapFocus(p.point, 16.0) }) { Text(p.label) }
-                }
-            }
-            if (notice.isNotEmpty()) Text(notice, color = secondary, fontSize = 13.sp)
-            if (sharing == 0) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(15, 60, 240).forEach { m ->
-                        FilterChip(
-                            minutes == m,
-                            { minutes = m },
-                            { Text(if (m == 15) "15 分钟" else "${m/60} 小时") },
-                        )
-                    }
-                }
-                Primary("共享我的位置", room?.options("capabilities")?.contains("team_live") == true) {
-                    if (context.checkSelfPermission(ACCESS_FINE_LOCATION) == PERMISSION_GRANTED)
-                        ask = minutes
-                    else permission.launch(arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION))
-                }
-            } else
-                Primary("停止共享") {
-                    sharing = 0
-                    notice = "已停止共享"
-                }
-        }
-    }
-    if (ask > 0)
-        Confirm("与队友共享位置？", "你将把 GPS 位置发送给当前队伍，最长 $ask 分钟。离开此页或应用进入后台将停止共享。", { ask = 0 }) {
-            sharing = ask
-            ask = 0
-        }
 }
 
 internal fun teamPinPayload(
