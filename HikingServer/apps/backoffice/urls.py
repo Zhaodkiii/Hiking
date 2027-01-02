@@ -37,6 +37,7 @@ from backoffice.system_log_views import (
     AdminSystemLogModuleListView,
 )
 
+from .activity_views import Activities, ActivityDetail, ActivityReview, ActivityTrack
 from .hiking_views import (
     HikingDiagnostics,
     HikingOutingCalendar,
@@ -45,6 +46,11 @@ from .hiking_views import (
 )
 
 urlpatterns = [
+    path("hiking/activities/", Activities.as_view()),
+    path("hiking/activities/<uuid:uid>/", ActivityDetail.as_view()),
+    path("hiking/activities/<uuid:uid>/tracks/<uuid:upload>/", ActivityTrack.as_view()),
+    path("hiking/activities/review/", ActivityReview.as_view()),
+    path("hiking/activities/clean/", ActivityReview.as_view(), {"execute": True}),
     path("hiking/workbench/", HikingWorkbench.as_view()),
     path("hiking/team-simulations/", AdminTeamSimulation.as_view()),
     path("hiking/team-simulations/<uuid:plan_id>/", AdminTeamSimulation.as_view()),

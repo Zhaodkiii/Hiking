@@ -114,6 +114,7 @@ def bootstrap_admin_permissions() -> None:
         ("hiking:routes:reassign", "重设徒步线路归属", "api", "", ""),
         ("hiking:routes:publish", "发布运营徒步线路", "api", "", ""),
         ("hiking:outings:view", "查看同行日历和公开计划", "api", "/api/admin/v1/hiking/outings/calendar/", ""),
+        ("hiking:activities:view", "查看私人徒步活动、照片与轨迹", "api", "/api/admin/v1/hiking/activities/", ""),
         ("hiking:sync:diagnose", "排查徒步同步与发布", "api", "/api/admin/v1/hiking/diagnostics/", ""),
         ("hiking:plans:moderate", "处理同行计划举报", "api", "/api/admin/v1/hiking-plan-reports/", ""),
         ("menu:audit", "审计日志", "menu", "/audit", ""),

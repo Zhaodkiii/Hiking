@@ -144,7 +144,7 @@ provide(updateTabTitleKey, updateTabTitle);
 const icons: Record<string, typeof SettingOutlined> = {
   '/dashboard': DashboardOutlined, '/destinations': CompassOutlined, '/routes': RiseOutlined,
   '/outings': CalendarOutlined, '/map-chat': MessageOutlined, '/hiking-cases': FlagOutlined,
-  '/hiking-sync': SyncOutlined, '/users': TeamOutlined, '/notifications': AppstoreOutlined,
+  '/hiking-activities': SyncOutlined, '/users': TeamOutlined, '/notifications': AppstoreOutlined,
 };
 
 const hikingEntries = [
@@ -153,7 +153,7 @@ const hikingEntries = [
   { path: '/destinations', name: '目的地管理', permissions: ['hiking:destinations:view'] },
   { path: '/routes', name: '线路管理', permissions: ['hiking:destinations:view'] },
   { path: '/outings', name: '同行管理', permissions: ['hiking:outings:view'] },
-  { path: '/hiking-sync', name: '徒步记录与同步', permissions: ['hiking:sync:diagnose'] },
+  { path: '/hiking-activities', name: '徒步活动管理', permissions: ['hiking:activities:view'] },
   { path: '/hiking-cases', name: '举报与申诉', permissions: ['hiking:plans:moderate', 'map_chat.moderate'] },
   { path: '/map-chat', name: '地图互动', permissions: ['map_chat.manage', 'map_chat.moderate', 'map_chat.audit'] },
 ];

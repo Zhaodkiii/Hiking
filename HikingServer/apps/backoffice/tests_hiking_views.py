@@ -56,3 +56,49 @@ class HikingWorkspaceTests(TestCase):
         self.assertTrue(AdminAuditLog.objects.filter(
             user=self.operator, action="hiking.sync.diagnose", resource_id=str(self.activity.uuid),
         ).exists())
+
+    def test_activity_review_is_read_only_and_requires_fresh_confirmation(self):
+        root = "/api/admin/v1/hiking/activities/"
+        self.api.force_authenticate(self.solo)
+        self.assertEqual(self.api.get(root).status_code, 403)
+        self.api.force_authenticate(self.operator)
+        uid = str(self.activity.uuid)
+        items = self.api.get(root, {"q": uid, "status": "draft"}).json()["data"]["items"]
+        self.assertEqual([a["id"] for a in items], [uid])
+        self.assertEqual(self.api.get(root+uid+"/").json()["data"]["place"], "验收地点")
+        payload = {"ids": [uid]}
+        def preview():
+            return self.api.post(root+"review/", {"ids": [uid]}, format="json").json()["data"]
+        payload["token"] = preview()["token"]
+        self.activity.refresh_from_db()
+        self.assertIsNone(self.activity.deleted_at)
+        self.assertEqual(self.api.post(root+"clean/", payload, format="json").status_code, 409)
+        payload["confirm"] = "确认清理"
+        self.activity.live_session = uuid4()
+        self.activity.save()
+        self.assertTrue(preview()["items"][0]["blocked"])
+        self.assertEqual(self.api.post(root+"clean/", payload, format="json").status_code, 409)
+        self.activity.live_session = None
+        self.activity.save()
+        payload["token"] = preview()["token"]
+        self.assertEqual(self.api.post(root+"clean/", payload, format="json").status_code, 200)
+        self.activity.refresh_from_db()
+        self.assertIsNotNone(self.activity.deleted_at)
+        self.assertEqual(self.activity.revisions.get().kind, "delete")
+        self.assertEqual(self.api.post(root+"clean/", payload, format="json").status_code, 409)
+
+    def test_activity_batch_refuses_protected_member_and_region_escape(self):
+        from unittest.mock import patch
+        root = "/api/admin/v1/hiking/activities/"
+        other = HikingActivity.objects.create(uuid=uuid4(), owner=self.private, status="recording")
+        self.api.force_authenticate(self.operator)
+        ids = [str(self.activity.uuid), str(other.uuid)]
+        with patch("backoffice.activity_views.operator_regions", return_value=["CN-JX-PX"]), \
+             patch("backoffice.hiking_views.operator_regions", return_value=["CN-JX-PX"]):
+            self.assertEqual(self.api.get(root).json()["data"]["total"], 1)
+            self.assertEqual(self.api.get(root+ids[1]+"/").status_code, 404)
+            self.assertEqual(self.api.post(root+"review/", {"ids": ids}, format="json").status_code, 400)
+        token = self.api.post(root+"review/", {"ids": ids}, format="json").json()["data"]["token"]
+        payload = {"ids": ids, "token": token, "confirm": "确认清理"}
+        self.assertEqual(self.api.post(root+"clean/", payload, format="json").status_code, 409)
+        self.assertFalse(HikingActivity.objects.filter(deleted_at__isnull=False).exists())
