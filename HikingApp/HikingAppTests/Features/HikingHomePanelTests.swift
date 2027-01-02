@@ -393,3 +393,43 @@ extension HikingHomePanelTests {
         }
     }
 }
+
+extension HikingHomePanelTests {
+    @MainActor func testPrefetchBeforeEndOfResultsWithShortcutsBelow() async throws {
+        var requests = 0
+        let host = PanelTestHost(rootView: ScrollView {
+            HikingHomeResultList {
+                ForEach(0..<20, id: \.self) { index in
+                    Color.green.frame(height: 280)
+                        .background {
+                            if index == 19 { HomeResultsPageTrigger(enabled: true) { requests += 1 } }
+                        }
+                }
+                Color.gray.frame(height: 1200)
+            }
+        })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        for _ in 0..<100 where !host.appeared { try await Task.sleep(for: .milliseconds(10)) }
+        func findScroll(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            for child in view.subviews {
+                if let scroll = findScroll(child) { return scroll }
+            }
+            return nil
+        }
+        let scroll = try XCTUnwrap(findScroll(host.view))
+        XCTAssertEqual(requests, 0)
+        let footerY: CGFloat = 16 + 20 * (280 + 24)
+        scroll.contentOffset.y = footerY - scroll.bounds.height - 150
+        for _ in 0..<100 where requests == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(requests, 1)
+        scroll.contentOffset.y += 160
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(requests, 1)
+    }
+}

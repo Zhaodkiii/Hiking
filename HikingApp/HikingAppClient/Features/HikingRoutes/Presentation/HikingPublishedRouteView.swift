@@ -446,6 +446,7 @@ private struct RouteFavoriteScope: Hashable {
 struct HikingRouteFavoriteButton: View {
     let api: DestinationAPI
     let routeID: String
+    var heart = false
     @State private var isFavorite: Bool?
     @State private var isUpdating = false
     @Environment(\.appFeedback) private var feedback
@@ -463,7 +464,7 @@ struct HikingRouteFavoriteButton: View {
                 Task { await toggleFavorite() }
             }
         } label: {
-            Image(systemName: isFavorite == true ? "bookmark.fill" : "bookmark")
+            Image(systemName: (heart ? "heart" : "bookmark") + (isFavorite == true ? ".fill" : ""))
         }
         .disabled(isUpdating)
         .accessibilityLabel(label)

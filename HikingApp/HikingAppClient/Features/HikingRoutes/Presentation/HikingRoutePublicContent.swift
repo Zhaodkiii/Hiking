@@ -126,9 +126,9 @@ extension HikingPublishedRoute {
             || HikingRouteAccess.isBlocked(versionID: version, server: api.baseURL)
     }
 
-    func warmHomeThumbnail(_ api: DestinationAPI, fileID: UUID, width: CGFloat, height: CGFloat) async {
-        let pixels = HikingRoutePublicThumbnail.pixelLimit(width: width, height: height)
-        await HikingImagePipeline.shared.warmCachedThumbnail(resource(api, id: fileID), pixels: pixels)
+    func warmHomeDisplay(_ api: DestinationAPI, fileID: UUID) async {
+        await HikingImagePipeline.shared.warmCachedThumbnail(resource(api, id: fileID, large: true),
+                                                             pixels: HikingRoutePublicThumbnail.displayPixels)
     }
 
     fileprivate func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
@@ -185,8 +185,17 @@ struct HikingRoutePublicThumbnail: View {
     let fileID: UUID
     var width: CGFloat = 116
     var height: CGFloat = 88
-    static func pixelLimit(width: CGFloat, height: CGFloat) -> Int {
-        max(width, height) > 180 ? 1280 : 640
+    static let displayPixels = 1920
+    var usesDisplay = false
+
+    static func homeDisplay(api: DestinationAPI, route: HikingPublishedRoute,
+                            photo: HikingRoutePhotoStrip.Photo, size: CGSize) -> Self {
+        Self(api: api, route: route, fileID: photo.fileId, width: size.width, height: size.height,
+             usesDisplay: true, showsLoadingStatus: false)
+    }
+
+    private var pixels: Int {
+        usesDisplay ? Self.displayPixels : (max(width, height) > 180 ? 1280 : 640)
     }
 
     var showsLoadingStatus = true
@@ -225,8 +234,7 @@ struct HikingRoutePublicThumbnail: View {
     private var visibleThumbnail: UIImage? {
         if loadedThumbnail == identity, let image { return image }
         guard !showsLoadingStatus, localURL == nil else { return nil }
-        return HikingImagePipeline.shared.memoryImage(route.resource(api, id: fileID),
-            pixels: Self.pixelLimit(width: width, height: height))
+        return HikingImagePipeline.shared.memoryImage(route.resource(api, id: fileID, large: usesDisplay), pixels: pixels)
     }
 
     private var identity: TaskIdentity {
@@ -246,12 +254,11 @@ struct HikingRoutePublicThumbnail: View {
         if loadedThumbnail == identity, image != nil { return }
         failed = false
         do {
-            let pixels = Self.pixelLimit(width: width, height: height)
             let thumbnail: UIImage
             if let localURL, let local = await HikingImageDecoder.shared.image(at: localURL, pixels: pixels) {
                 thumbnail = local
             } else {
-                thumbnail = try await HikingImagePipeline.shared.image(route.resource(api, id: fileID), pixels: pixels)
+                thumbnail = try await HikingImagePipeline.shared.image(route.resource(api, id: fileID, large: usesDisplay), pixels: pixels)
             }
             try Task.checkCancellation()
             guard !route.blockedForImageRead(api) else { return }

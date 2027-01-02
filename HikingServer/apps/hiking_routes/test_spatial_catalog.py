@@ -193,6 +193,46 @@ class SpatialCatalogTests(TestCase):
         self.assertNotIn("waypoints", row)
         self.assertEqual(row["photos"], version.public_photos[:1])
 
+    def test_home_photo_sampling_and_place_supplement(self):
+        version = self.route.published_version
+        photos = [{"file_id": str(uuid4()), "thumbnail_file_id": str(uuid4())} for _ in range(15)]
+        version.public_photos = photos[:1]
+        version.public_waypoints = [{"photos": photos + [None, {}]}]
+        version.save(update_fields=["public_photos", "public_waypoints"])
+        url = BASE + "map-window/"
+        query = dict(west=-180000, east=180000, south=-90000, north=90000, markers="direct")
+        def fetch(layer):
+            return self.client.get(url, dict(query, layer=layer)).json()["data"]
+        def route():
+            return next(r for r in fetch("mixed")["items"] if r["id"] == str(self.route.uuid))
+        row = route()
+        self.assertNotIn("waypoints", row)
+        self.assertEqual(len(set(p["file_id"] for p in row["photos"])), 9)
+        self.assertTrue(all(p in photos for p in row["photos"]))
+        self.assertEqual(row["photos"], route()["photos"])
+
+        def place():
+            return next(p for p in fetch("places")["destinations"] if p["id"] == str(self.place.uuid))
+        urls = [f"https://example.org/{n}.jpg" for n in range(11)]
+        self.place.guide = {"photos": [urls[0]] * 2, "sights": [{"photo_url": urls[1]}]}
+        self.place.save(update_fields=["guide"])
+        card = place()
+        self.assertEqual(card["guide"]["photos"], urls[:2])
+        self.assertEqual(sum(len(r["photos"]) for r in card["preview_routes"]), 7)
+        self.place.guide = {"photos": urls}
+        self.place.save(update_fields=["guide"])
+        self.assertEqual(place()["guide"]["photos"], urls[:9])
+        self.place.guide = {}
+        self.place.save(update_fields=["guide"])
+        version.public_photos = []
+        version.public_waypoints = [{"photos": photos[:2] * 2}]
+        version.save(update_fields=["public_photos", "public_waypoints"])
+        self.assertEqual(len(route()["photos"]), 2)
+        self.assertEqual(sum(len(r["photos"]) for r in place()["preview_routes"]), 2)
+        self.route.status = Route.Status.WITHDRAWN
+        self.route.save(update_fields=["status"])
+        self.assertNotIn("preview_routes", place())
+
     def test_map_windows(self):
         client = APIClient()
         url = BASE + "map-window/"

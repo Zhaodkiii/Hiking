@@ -729,8 +729,6 @@ struct SupportMainCoordinatorView: View {
                         destinationAPI: destinationAPI,
                         selectPublishedRoute: chooseRoute,
                         openRecording: openHiking,
-                        session: session,
-                        cloudReady: cloudReady,
                         onAccountEntryTap: { selectedTab = .settings },
                         detailTransition: homeTransition,
                         searching: $searchingHome,

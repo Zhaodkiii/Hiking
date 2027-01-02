@@ -305,7 +305,7 @@ def public_plans(now):
     return recruitment_plans(now)
 
 
-def recruitment_plans(now, *, include_invites_for=None):
+def recruitment_scope(now, *, include_invites_for=None):
     scope = Q(visibility=Plan.Visibility.PUBLIC)
     if include_invites_for is not None:
         scope |= Q(visibility=Plan.Visibility.INVITE, organizer_id=include_invites_for)
@@ -313,6 +313,10 @@ def recruitment_plans(now, *, include_invites_for=None):
         available_route_filter(), scope,
         hidden_at__isnull=True, lifecycle__in=ACTIVE_TRIPS,
         starts_at__gt=now,
-    ).filter(Q(lifecycle=Plan.Lifecycle.CONFIRMED) | Q(meet_at__gt=now)).annotate(
+    ).filter(Q(lifecycle=Plan.Lifecycle.CONFIRMED) | Q(meet_at__gt=now))
+
+
+def recruitment_plans(now, *, include_invites_for=None):
+    return recruitment_scope(now, include_invites_for=include_invites_for).annotate(
         occupied_member_count=Count("participants", filter=occupied_filter(now, "participants__"))
     ).order_by("starts_at", "id")

@@ -295,7 +295,7 @@ def _check(room, kind, user, body):
             fail("RESTRICTED", 403)
 
 
-def _visible_authors(room, user, kind, points):
+def _hidden_authors(user, kind, user_ids):
     if kind in ("team", "avatar"):
         from hiking_plans.outings import excluded
         hidden = excluded(user)
@@ -304,11 +304,39 @@ def _visible_authors(room, user, kind, points):
     if kind == "avatar":
         hidden = set(hidden) | set(
             Restriction.objects.filter(kind="avatar", revoked_at=None, ends_at__gt=now(),
-                                       user_id__in=[p["uid"] for p in points]).values_list(
+                                       user_id__in=user_ids).values_list(
                 "user_id", flat=True
             )
         )
         hidden.add(user.pk)
+    return hidden
+
+
+def visible_avatar_counts(user, rooms):
+    """Only count verified, non-expired shares. No public profile or coordinate serialization."""
+    indexes = CACHE.get_many([_index(room, "avatar") for room in rooms]) if rooms else {}
+    active = {}
+    for room in rooms:
+        sessions = indexes.get(_index(room, "avatar"))
+        if sessions:
+            users = {p["uid"] for p in _live(room, "avatar", sessions)}
+            if users:
+                active[room.pk] = users
+    if not active:
+        return {}
+    users = set.union(*active.values())
+    # The viewer must also be allowed to read avatar sharing.
+    hidden = _hidden_authors(user, "avatar", users)
+    if Restriction.objects.filter(user=user, kind="avatar", revoked_at=None, ends_at__gt=now()).exists():
+        return {}
+    authors = Author.objects.filter(
+        room_id__in=active, disabled_at=None, user__is_active=True, user_id__in=users - hidden,
+    ).values_list("room_id", "user_id")
+    return Counter(room for room, uid in authors if uid in active[room])
+
+
+def _visible_authors(room, user, kind, points):
+    hidden = _hidden_authors(user, kind, [p["uid"] for p in points])
     authors = {
         a.user_id: a
         for a in Author.objects.filter(

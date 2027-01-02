@@ -105,6 +105,7 @@ nonisolated struct HikingDestination: Codable, Identifiable, Sendable {
     let updatedAt: String?
     var coverPhotoUrl: String? = nil
     var guide: HikingDestinationGuide? = nil
+    var previewRoutes: [HikingPublishedRoute]? = nil
     var forecastAvailable: Bool? = nil
     var token: String? = nil
     var roomId: String? = nil

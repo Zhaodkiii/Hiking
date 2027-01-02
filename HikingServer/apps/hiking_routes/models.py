@@ -427,3 +427,23 @@ class TeamActor(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["scene", "slot"], name="unique_team_actor_slot")]
+
+
+class HomeRating(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    destination = models.ForeignKey(Destination, null=True, on_delete=models.CASCADE)
+    route = models.ForeignKey(Route, null=True, on_delete=models.CASCADE)
+    stars = models.PositiveSmallIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "hiking_home_rating"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(stars__range=(1, 5)), name="home_rating_stars"),
+            models.CheckConstraint(condition=(
+                models.Q(destination__isnull=False, route__isnull=True)
+                | models.Q(destination__isnull=True, route__isnull=False)
+            ), name="home_rating_one_target"),
+            models.UniqueConstraint(fields=["destination", "user"], name="home_place_rating_once"),
+            models.UniqueConstraint(fields=["route", "user"], name="home_route_rating_once"),
+        ]

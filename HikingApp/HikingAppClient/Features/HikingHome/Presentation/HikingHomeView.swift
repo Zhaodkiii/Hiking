@@ -25,8 +25,6 @@ struct HikingHomeView: View {
     let destinationAPI: DestinationAPI
     let selectPublishedRoute: (HikingPublishedRoute) -> Void
     let openRecording: () -> Void
-    let session: UserSession?
-    var cloudReady = true
     let onAccountEntryTap: () -> Void
     let detailTransition: Namespace.ID
     @Binding var searching: Bool
@@ -44,7 +42,6 @@ struct HikingHomeView: View {
         }
     }
 
-    @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var launch = HomeMapLaunch()
@@ -52,7 +49,6 @@ struct HikingHomeView: View {
     @AppStorage(HomeMapLaunch.ipKey) private var allowIP = false
     @State private var confirmIP = false
     @AppStorage("HikingHome.region") private var region = ""
-    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var regions: [HikingRegion] = []
     @State private var regionsError = false
     @State private var routes = HikingHomeFeed<HikingPublishedRoute>()
@@ -87,23 +83,14 @@ struct HikingHomeView: View {
     @State private var photoPin: HomePhotoPin?
     @State private var requestedPlace: HomeExploreGroup?
     @State private var liveGroup: HomeExploreGroup?
-    @State private var publicPlans = HikingHomeFeed<HikingPlan>()
-    @State private var personalPlans: HikingHomePlanCache.Entry?
-    @State private var personalScope: Int64?
-    @State private var personalRequest: UUID?
-    @State private var personalError = false
-    @State private var localDraft: HikingPlanDraft?
-    @State private var localDraftScope: String?
-    @State private var downloadedRoute: HikingDownloadedRoute?
     @State private var refreshLifecycle = HomeRefreshLifecycle()
     @State private var appearance = 0
-    @State private var personalRetry = 0
     @State private var showsRegions = false
 
     private var hasActiveRecording: Bool { recording.canResume && recording.canShowActiveActivity }
-    private var draftScope: String { planning.api?.accountID.map(String.init) ?? "device" }
-
     @State private var detent: HomePanelStop = .map
+    @State private var browsingCursor: String?
+    @State private var homeVisible = false
     @State private var browsingSnapshot: [HomeExploreGroup]?
 
     @State private var searchSession = HomeSearchSession()
@@ -125,8 +112,6 @@ struct HikingHomeView: View {
         }
     }
     private func startRecording() { openRecording() }
-    private func useRoute(_ route: HikingPublishedRoute) { selectPublishedRoute(route) }
-
     @State private var distance = HomeDistance.all
     @State private var draftDistance = HomeDistance.all
     @State private var showsDistance = false
@@ -151,7 +136,10 @@ struct HikingHomeView: View {
         let selected = HomeBrowsePreview(groups: mapGroups, selection: selection, layer: layer)
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
                         routePreview: selected?.route != nil && detent == .map && !searching,
-                        browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
+                        browsingChanged: { busy in
+                            browsingSnapshot = busy ? groups : nil
+                            browsingCursor = busy ? nextCursor : nil
+                        }) { inset in
             HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: mapGroups,
                           markers: (isReady ? mapSnapshot : retainedMap)?.markers ?? [], launch: launch, region: region,
                           loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
@@ -191,8 +179,10 @@ struct HikingHomeView: View {
             }
         } results: {
             HikingHomeResultList {
-                listSections(groups)
+                routeSection(groups)
             }
+            .environment(\.homeStatsEnabled, homeVisible && scenePhase == .active && detent != .map
+                         && !searching && liveGroup == nil && !showsDistance && !showsRegions && browsingSnapshot == nil)
             .id([routeKey, distance.rawValue, order.rawValue, layer.rawValue])
         }
         .sheet(isPresented: $showsDistance) { distancePicker }
@@ -226,14 +216,10 @@ struct HikingHomeView: View {
             }
             appearance += 1
         }
-        .onAppear { appearance += 1 }
+        .onAppear { homeVisible = true; appearance += 1 }
+        .onDisappear { homeVisible = false }
         .onChange(of: scenePhase, initial: true) { _, phase in
             refreshLifecycle.update(phase)
-        }
-        .task(id: HomeRefresh(region: region, accountID: personalReadAccount,
-                              signedIn: cloudReady && planning.api?.accountID != nil, active: refreshLifecycle.active,
-                              appearance: appearance, personalRetry: personalRetry)) {
-            if refreshLifecycle.active { await refresh() }
         }
         .task(id: WindowRefresh(key: routeKey, active: refreshLifecycle.active, appearance: appearance)) {
             guard refreshLifecycle.active, window != nil else { return }
@@ -276,21 +262,6 @@ struct HikingHomeView: View {
         }
     }
 
-    @ViewBuilder private func listSections(_ visible: [HomeExploreGroup]) -> some View {
-        if hasActiveRecording { itinerary }
-        routeSection(visible)
-        if !hasActiveRecording { itinerary }
-        planShortcuts
-        companionSection
-        shortcuts
-        routeLibrary
-        if let downloadedRoute { offlineSummary(downloadedRoute) }
-        if let record = recording.records.first { recentActivity(record) }
-        Button(L10n.ui("刷新首页"), systemImage: "arrow.clockwise") { Task { await HikingDiscoveryReader.$intent.withValue(.refresh) { await refresh() } } }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .disabled(requestID != nil)
-    }
-
     private var distancePicker: some View {
         NavigationStack {
             List {
@@ -320,87 +291,6 @@ struct HikingHomeView: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-    }
-
-    private var currentActivity: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(recording.phase == .paused ? recording.pauseReason?.title ?? L10n.ui("徒步已暂停") : L10n.ui("正在记录徒步"),
-                  systemImage: recording.phase == .paused ? "pause.circle.fill" : "record.circle")
-                .font(.title2.bold())
-            TimelineView(.periodic(from: .now, by: 15)) { _ in
-                Text("\(duration(recording.seconds)) · \(recording.distanceMeters / 1_000, format: .number.precision(.fractionLength(2))) km · ↑ \(Int(recording.ascentMeters)) m")
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(HikingHomeColor.cream)
-            }
-            HStack(spacing: 18) {
-                if recording.phase == .paused {
-                    Button(L10n.ui("继续记录")) {
-                        recording.resume()
-                        startRecording()
-                    }.accessibilityIdentifier("hiking.home.resume")
-                }
-                Button(action: startRecording) {
-                    Label(recording.phase == .paused ? L10n.ui("查看活动") : L10n.ui("返回录制地图"), systemImage: "arrow.right")
-                }.accessibilityIdentifier("hiking.home.continue")
-            }.font(.subheadline.bold()).buttonStyle(.bordered)
-        }
-        .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-        .padding(20)
-        .foregroundStyle(.white)
-        .background(HikingHomeColor.pine, in: RoundedRectangle(cornerRadius: 22))
-    }
-
-    private var shortcuts: some View {
-        let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            if !hasActiveRecording {
-                Button(action: startRecording) {
-                    actionRow(L10n.ui("记录徒步"), symbol: "figure.hiking")
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("hiking.home.record")
-            }
-            NavigationLink {
-                history
-            } label: {
-                actionRow(L10n.ui("活动历史"), symbol: "clock.arrow.circlepath")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("hiking.home.history")
-        }
-    }
-
-    private func actionRow(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: symbol)
-                .font(.headline)
-                .frame(width: 35, height: 35)
-                .background(HikingHomeColor.moss, in: Circle())
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(HikingHomeColor.ink)
-        .padding(10)
-        .frame(minHeight: 59)
-        .background(HikingHomeColor.surface, in: RoundedRectangle(cornerRadius: 15))
-        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(HikingHomeColor.border) }
-        .contentShape(.rect)
-    }
-
-    private var routeLibrary: some View {
-        VStack(spacing: 10) {
-            NavigationLink {
-                HikingSavedRoutesView(api: destinationAPI, selectRoute: useRoute)
-                    .toolbarVisibility(.visible, for: .navigationBar)
-            } label: {
-                actionRow(L10n.ui("收藏与离线线路"), symbol: "arrow.down.to.line")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("hiking.home.savedRoutes")
-
-
-        }
     }
 
     @ViewBuilder private func routeSection(_ visible: [HomeExploreGroup]) -> some View {
@@ -445,74 +335,50 @@ struct HikingHomeView: View {
                     Button(L10n.ui("清除筛选")) { distance = .all; restartMap(); region = ""; layer = .places }
                 }
             }
+            let lastID = visible.last?.id
             ForEach(visible) { group in
-                if let place = group.place, group.routes.count != 1 || layer == .places {
-                    HikingHomePlaceCard(api: destinationAPI, place: place, routes: group.routes,
-                                        region: regionName(place.regionCode), preview: false, navigate: navigate,
-                                        focus: { _ in requestedPlace = group })
-                } else if let route = group.routes.first {
-                    HikingHomeRouteCard(api: destinationAPI, detailTransition: detailTransition,
-                                        navigate: navigate, showMap: { selection = route.id },
-                                        route: route, place: group.place)
+                Group {
+                    if let place = group.place, group.showsPlaceCard(in: layer) {
+                        HikingHomePlaceCard(api: destinationAPI, place: place, routes: group.routes,
+                                            region: regionName(place.regionCode), preview: false, navigate: navigate,
+                                            focus: { _ in requestedPlace = group })
+                    } else if let route = group.routes.first {
+                        HikingHomeRouteCard(api: destinationAPI, detailTransition: detailTransition,
+                                            navigate: navigate, showMap: { selection = route.id },
+                                            route: route, place: group.place,
+                                            region: group.place.map { regionName($0.regionCode) })
+                    }
+                }
+                .background {
+                    if group.id == lastID { pageTrigger }
                 }
             }
             if let nextCursor {
                 if moreFailed {
                     Button(L10n.ui("加载失败，点此重试")) { Task { await loadRoutes(region, cursor: nextCursor) } }
                 } else {
-                    Button(L10n.ui("加载更多地点与线路")) { Task { await loadRoutes(region, cursor: nextCursor) } }
-                        .disabled(requestID != nil)
+                    Color.clear.frame(height: 24)
+                        .background { if visible.isEmpty { pageTrigger } }
+                        .overlay {
+                            if requestID != nil {
+                                ProgressView().accessibilityLabel(L10n.ui("正在加载地点与线路"))
+                            }
+                        }
                 }
             }
         }
     }
 
-    private func recentActivity(_ record: HikingSavedRecord) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeading(L10n.ui("最近活动")) {
-                NavigationLink(L10n.ui("查看历史")) { history }
+    @ViewBuilder private var pageTrigger: some View {
+        // Only prefetch one page while scrolling keeps the displayed rows frozen.
+        if let nextCursor, !moreFailed {
+            HomeResultsPageTrigger(
+                enabled: detent != .map && !searching && liveGroup == nil && refreshLifecycle.active
+                    && requestID == nil && (browsingSnapshot == nil || browsingCursor == nextCursor)
+            ) {
+                Task { await loadRoutes(region, cursor: nextCursor) }
             }
-            NavigationLink {
-                HikingSavedActivityView(session: recording, record: record, onOpenRecording: startRecording)
-                    .toolbarVisibility(.visible, for: .navigationBar)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "figure.hiking")
-                        .font(.title3)
-                        .frame(width: 47, height: 47)
-                        .background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(L10n.ui(record.activity)).font(.headline)
-                        Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption)
-                            .foregroundStyle(HikingHomeColor.muted)
-                        Text("\(record.distanceMeters / 1_000, format: .number.precision(.fractionLength(2))) km · \(duration(record.seconds))")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.footnote)
-                }
-                .foregroundStyle(HikingHomeColor.ink)
-                .padding(14)
-                .background(HikingHomeColor.surface, in: RoundedRectangle(cornerRadius: 15))
-                .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(HikingHomeColor.border) }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("hiking.home.recentActivity")
-        }
-    }
-
-    private func sectionHeading<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.title2.bold())
-                .foregroundStyle(HikingHomeColor.ink)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            trailing()
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(HikingHomeColor.ink)
+            .id(nextCursor)
         }
     }
 
@@ -625,30 +491,6 @@ struct HikingHomeView: View {
         regions.first { $0.regionCode == code }?.name ?? code
     }
 
-    private var history: some View {
-        HikingHistoryView(session: recording, onOpenRecording: startRecording)
-            .toolbarVisibility(.visible, for: .navigationBar)
-    }
-
-    private func duration(_ seconds: Int) -> String {
-        if seconds < 60 { return L10n.ui("{1} 秒", "\(max(0, seconds))") }
-        let minutes = seconds / 60
-        return minutes < 60 ? L10n.ui("{1} 分钟", "\(minutes)") : L10n.ui("{1} 小时 {2} 分钟", "\(minutes / 60)", "\(minutes % 60)")
-    }
-
-    private func refresh() async {
-        let current = region
-        let api = planning.api
-        localDraft = api.flatMap { try? HikingPlanDraftStore(baseURL: $0.baseURL, accountID: $0.accountID, planID: nil).load() }
-        localDraftScope = draftScope
-        downloadedRoute = HikingOfflineRouteStore.shared.packages(server: destinationAPI.baseURL).first
-        recording.reloadVisibleRecords()
-        if HikingDiscoveryReader.intent == .refresh { await loadRoutes(current) }
-        async let companionPlans: Void = loadPublicPlans(current)
-        async let myItinerary: Void = loadPersonalPlans(cloudReady ? api : nil, offlineAccount: personalReadAccount)
-        _ = await (companionPlans, myItinerary)
-    }
-
     private func loadRoutes(_ current: String, cursor: String? = nil) async {
         guard let window else { return }
         if let cursor, cursor != nextCursor || requestID != nil { return }
@@ -676,7 +518,7 @@ struct HikingHomeView: View {
             var ids = Set(destinations.map(\.id))
             items += page.items.filter { seen.insert($0.id).inserted }
             destinations += page.destinations.filter { ids.insert($0.id).inserted }
-            nextCursor = page.nextCursor
+            nextCursor = page.nextCursor == cursor ? nil : page.nextCursor
             moreFailed = false
             recommendationFailed = false
             mapSnapshot = HomeMapSnapshot(window: window, region: current, area: area,
@@ -727,288 +569,6 @@ struct HikingHomeView: View {
         let key: String
         let active: Bool
         let appearance: Int
-    }
-
-    private struct HomeRefresh: Equatable {
-        let region: String
-        let accountID: Int64?
-        let signedIn: Bool
-        let active: Bool
-        let appearance: Int
-        let personalRetry: Int
-    }
-}
-
-private extension HikingHomeView {
-    var personalReadAccount: Int64? {
-        planning.api?.accountID
-    }
-
-    var personalPlanScopeMatches: Bool {
-        personalScope != nil && personalScope == personalReadAccount
-    }
-
-    var itinerary: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let personal = personalPlanScopeMatches ? personalPlans : nil
-            let summary = personal?.summary ?? HikingHomePlanSummary(items: [])
-            let stale = personalPlanScopeMatches && personalError
-            let items = HikingHomeItinerary.plans(
-                in: summary,
-                draft: localDraftScope == draftScope ? localDraft : nil,
-                now: personal?.serverNow(at: context.date) ?? context.date,
-                isCached: stale
-            )
-            if hasActiveRecording || !items.isEmpty || planning.api?.accountID != nil {
-                VStack(alignment: .leading, spacing: 9) {
-                    sectionHeading(L10n.ui("我的行程")) {
-                        if let api = planning.api, api.accountID != nil {
-                            myPlansLink(api)
-                        }
-                    }
-                    if stale {
-                        if let personal { cacheLabel(personal.savedAt) }
-                        if planning.api?.accountID != nil {
-                            statusRow(L10n.ui("行程状态暂未更新"), symbol: "wifi.exclamationmark") {
-                                Button(L10n.ui("重试")) { personalRetry += 1 }
-                                    .accessibilityIdentifier("hiking.home.retryMyPlans")
-                            }
-                        }
-                    }
-                    if let api = planning.api, api.accountID != nil {
-                        OutingMyTrips(api: api, firstOnly: true).id(api.accountID)
-                    }
-                    if hasActiveRecording {
-                        currentActivity
-                        if let secondary = items.first(where: \.isUrgent), let api = planning.api {
-                            itineraryLink(secondary, api: api, prominent: false)
-                        }
-                    } else if let first = items.first, let api = planning.api {
-                        itineraryLink(first, api: api, prominent: true)
-                        if let secondary = items.dropFirst().first {
-                            itineraryLink(secondary, api: api, prominent: false)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    func myPlansLink(_ api: DestinationAPI) -> some View {
-        NavigationLink {
-            HikingMyPlansView(api: api, onStart: planning.start, onSignIn: planning.signIn)
-                .toolbarVisibility(.visible, for: .navigationBar)
-        } label: {
-            Label(L10n.ui("我的计划"), systemImage: "calendar")
-                .frame(minHeight: 44)
-        }
-        .accessibilityIdentifier("hiking.home.myPlans")
-    }
-
-    func itineraryLink(_ item: HikingHomeItinerary, api: DestinationAPI, prominent: Bool) -> some View {
-        Group {
-            if api.accountID == nil, item.plan != nil {
-                HikingHomeItineraryCard(item: item, prominent: prominent, showsAction: false)
-            } else {
-                NavigationLink {
-                    itineraryDestination(item, api: api)
-                        .toolbarVisibility(.visible, for: .navigationBar)
-                } label: {
-                    HikingHomeItineraryCard(item: item, prominent: prominent)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .accessibilityIdentifier(prominent ? "hiking.home.itinerary.\(item.id)" : "hiking.home.reminder.\(item.id)")
-    }
-
-    @ViewBuilder func itineraryDestination(_ item: HikingHomeItinerary, api: DestinationAPI) -> some View {
-        switch item.action {
-        case .localDraft:
-            HikingPlanEditorView(api: api)
-        case .edit:
-            if let plan = item.plan { HikingPlanEditorView(api: api, editing: plan) }
-        case .detail:
-            if let plan = item.plan { planDetail(plan, api: api) }
-        case .briefing:
-            if let plan = item.plan {
-                HikingPlanBriefingView(api: api, planID: plan.id, title: plan.displayTitle, route: nil,
-                                      startAllowed: plan.canStartPersonalRecording,
-                                      expectedItineraryRevision: plan.itineraryRevision, onStart: planning.start)
-            }
-        }
-    }
-
-    func planDetail(_ plan: HikingPlan, api: DestinationAPI) -> some View {
-        HikingPlanDetailView(api: api, planID: plan.id, onStart: planning.start,
-                             onSignIn: { planning.signInForPlan(plan.id) }, cancellationNoticeID: plan.homeNoticeId)
-    }
-
-    var planShortcuts: some View {
-        let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            Button(action: beginSearch) {
-                HikingHomePlanShortcut(title: L10n.ui("找线路"), symbol: "map")
-            }
-            .accessibilityIdentifier("hiking.home.findRoutes")
-            if let api = planning.api {
-                NavigationLink {
-                    findCompanions(api)
-                } label: {
-                    HikingHomePlanShortcut(title: L10n.ui("找同行"), symbol: "person.2")
-                }
-                .accessibilityIdentifier("hiking.home.findCompanions")
-                NavigationLink {
-                    HikingPlanEditorView(api: api)
-                        .toolbarVisibility(.visible, for: .navigationBar)
-                } label: {
-                    HikingHomePlanShortcut(title: L10n.ui("发起计划"), symbol: "calendar.badge.plus")
-                }
-                .accessibilityIdentifier("hiking.home.createPlan")
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    func findCompanions(_ api: DestinationAPI) -> some View {
-        HikingPlanDiscoveryView(api: api, initialRegion: region.isEmpty ? nil : region,
-                                initialRegionName: region.isEmpty ? nil : regionName(region))
-    }
-
-    @ViewBuilder var companionSection: some View {
-        if let api = planning.api {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading(L10n.ui("同行计划")) {
-                    NavigationLink(L10n.ui("全部同行计划")) { findCompanions(api) }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("hiking.home.allPlans")
-                }
-                switch publicPlans.content(for: region) {
-                case .loading:
-                    loadingRow(L10n.ui("正在查找同行"))
-                case .failed:
-                    statusRow(L10n.ui("暂时无法加载同行计划"), symbol: "wifi.exclamationmark") {
-                        Button(L10n.ui("重试")) { Task { await loadPublicPlans(region) } }
-                            .accessibilityIdentifier("hiking.home.retryPlans")
-                    }
-                case .ready(let items, let cacheDate):
-                    if let cacheDate {
-                        HStack {
-                            cacheLabel(cacheDate)
-                            Spacer()
-                            Button(L10n.ui("重试")) { Task { await loadPublicPlans(region) } }
-                                .font(.footnote.weight(.semibold))
-                                .frame(minHeight: 44)
-                                .accessibilityIdentifier("hiking.home.retryPlans")
-                        }
-                    }
-                    if items.isEmpty {
-                        statusRow(L10n.ui("这个地区暂无可报名的同行计划"), symbol: "person.2") {
-                            Button(L10n.ui("更换地区")) { showsRegions = true }
-                                .frame(minHeight: 44)
-                        }
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(items) { plan in
-                                if plan.id != items.first?.id { Divider() }
-                                NavigationLink {
-                                    planDetail(plan, api: api)
-                                } label: {
-                                    HikingPlanDiscoveryCard(plan: plan, isCached: cacheDate != nil, showsDepartureDate: true)
-                                }
-                                .accessibilityIdentifier("hiking.home.plan.\(plan.id)")
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .background(HikingHomeColor.surface, in: .rect(cornerRadius: 16))
-                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HikingHomeColor.border).allowsHitTesting(false) }
-                    }
-                }
-            }
-        }
-    }
-
-    func offlineSummary(_ package: HikingDownloadedRoute) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeading(L10n.ui("已下载线路")) { EmptyView() }
-            NavigationLink {
-                HikingOfflineRouteView(api: destinationAPI, package: package, selectRoute: useRoute)
-                    .toolbarVisibility(.visible, for: .navigationBar)
-            } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(package.route.title, systemImage: "arrow.down.circle.fill")
-                        .font(.headline)
-                    Text(L10n.ui("版本 {1} · 已下载于 {2}", "\(package.id.versionNo)", "\(package.downloadedAt.formatted(date: .abbreviated, time: .shortened))"))
-                    Text(L10n.ui("轨迹可离线查看，地图底图需联网"))
-                }
-                .font(.footnote)
-                .foregroundStyle(HikingHomeColor.ink)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(HikingHomeColor.surface, in: .rect(cornerRadius: 15))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("hiking.home.offlineRoute")
-        }
-    }
-
-    func loadPublicPlans(_ current: String) async {
-        guard let api = planning.api else { return }
-        let request = publicPlans.start(region: current)
-        var cacheDate: Date?
-        do {
-            let page = try await api.plans(.init(region: current, seatsAvailable: true), limit: 3) { cacheDate = $0 }
-            guard !Task.isCancelled, region == current else { return }
-            publicPlans.complete(request, items: page.items, cacheDate: cacheDate)
-        } catch {
-            guard !Task.isCancelled, region == current else { return }
-            publicPlans.fail(request)
-        }
-    }
-
-    func loadPersonalPlans(_ api: DestinationAPI?, offlineAccount: Int64?) async {
-        guard let api, let account = api.accountID else {
-            personalScope = offlineAccount
-            personalRequest = nil
-            personalPlans = offlineAccount.flatMap {
-                HikingHomePlanCache(server: destinationAPI.baseURL, accountID: $0).load()
-            }
-            personalError = personalPlans != nil
-            return
-        }
-        let request = UUID()
-        let cache = HikingHomePlanCache(server: api.baseURL, accountID: account)
-        personalRequest = request
-        if personalScope != account {
-            personalScope = account
-            personalPlans = cache.load()
-            personalError = personalPlans != nil
-        }
-        do {
-            let result = try await api.homePlans()
-            guard !Task.isCancelled, personalRequest == request else { return }
-            let latest = HikingHomePlanCache.Entry(summary: result, savedAt: .now)
-            personalPlans = latest
-            personalError = false
-            try? cache.save(latest)
-        } catch {
-            guard !Task.isCancelled, personalRequest == request else { return }
-            if case let DestinationAPIError.http(status, _) = error, (400..<500).contains(status) {
-                cache.clear()
-                personalPlans = nil
-            } else if case DestinationAPIError.signIn = error {
-                cache.clear()
-                personalPlans = nil
-            } else if HikingPlanMemberLabels.canUseOfflineAfter(error) {
-                personalPlans = cache.load()
-            } else if case let DestinationAPIError.http(status, _) = error, (500...599).contains(status) {
-                personalPlans = cache.load()
-            } else {
-                personalPlans = nil
-            }
-            personalError = true
-        }
     }
 }
 

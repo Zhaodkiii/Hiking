@@ -40,32 +40,3 @@ struct HikingHomeItineraryCard: View {
         .accessibilityElement(children: .combine)
     }
 }
-
-struct HikingHomePlanShortcut: View {
-    let title: String
-    let symbol: String
-
-    @Environment(\.dynamicTypeSize) private var dynamicType
-
-    var body: some View {
-        let layout = dynamicType.isAccessibilitySize
-            ? AnyLayout(HStackLayout(spacing: 11))
-            : AnyLayout(VStackLayout(spacing: 7))
-        layout {
-            Image(systemName: symbol)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(HikingHomeColor.ink)
-                .frame(width: 36, height: 36)
-                .background(HikingHomeColor.moss, in: Circle())
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-        }
-        .foregroundStyle(HikingHomeColor.ink)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: dynamicType.isAccessibilitySize ? .leading : .center)
-        .padding(9)
-        .background(HikingHomeColor.surface, in: .rect(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(HikingHomeColor.border).allowsHitTesting(false) }
-        .contentShape(.rect)
-    }
-}

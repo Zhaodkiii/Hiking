@@ -23,6 +23,11 @@ struct HomeExploreGroup: Identifiable {
         coordinate = anchor ?? place?.center.map { HikingCoordinates.display($0) } ?? routes.lazy.compactMap(\.homeStart).first
     }
 
+    func showsPlaceCard(in layer: HomeLayer) -> Bool {
+        guard let place else { return false }
+        return layer == .places || routes.count != 1 || place.publishedRouteCount > 1
+    }
+
     var target: String { routes.count == 1 ? routes[0].id : id }
     var label: String {
         if let place {
@@ -78,7 +83,7 @@ struct HomeBrowsePreview {
         }) else { return nil }
         self.group = group
         route = group.routes.first { $0.id == selection }
-        let hasPlaceCard = group.place != nil && (group.routes.count > 1 || layer == .places)
+        let hasPlaceCard = group.showsPlaceCard(in: layer)
         parentID = route != nil && hasPlaceCard ? group.id : nil
     }
 }

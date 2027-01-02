@@ -68,6 +68,22 @@ class RequestPipelineTests(SimpleTestCase):
                 )(self.factory.get("/health/"))
         self.assertEqual([r.status_code for r in captured.records], [503])
 
+    @patch.object(access, "API_IO_ENABLED", True)
+    @patch.object(access, "_LOG_IO_MAX_BODY_LEN", 1024)
+    def test_map_window_logs_full_query_and_original_response(self):
+        path = "/api/v1/hiking/map-window/?distance=all&layer=places"
+        request = self.factory.get(path, HTTP_ACCEPT="application/json")
+        payload = '{"data": {"name": "西湖", "points": [' + ",".join(["1"] * 53000) + ']}}'
+        response = HttpResponse(payload, content_type="application/json")
+        with self.assertLogs("accounts.api_io") as captured:
+            access.RequestLoggingMiddleware(lambda req: response)(request)
+        received, sent = captured.records
+        self.assertIn(path, received.getMessage())
+        self.assertIn(path, sent.getMessage())
+        self.assertEqual(sent.response_body, payload)
+        self.assertTrue(sent.getMessage().endswith(payload))
+        self.assertEqual(sent.response_bytes, len(payload.encode("utf-8")))
+
     def test_stream_not_consumed(self):
         response = StreamingHttpResponse(iter([b"first", b"last"]))
         with self.assertLogs("accounts.request") as captured:

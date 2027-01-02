@@ -1,3 +1,4 @@
+from .home_cards import HomeCards, RateCard
 from .map_window import MapWindow
 from django.urls import path
 
@@ -11,6 +12,8 @@ from .spatial_catalog import SpatialCatalog, SpatialRooms
 from .community import Report, Recommendations
 
 urlpatterns = [
+    path("home-cards/", HomeCards.as_view()),
+    path("me/home-rating/", RateCard.as_view()),
     path("map-window/", MapWindow.as_view()),
     path("spatial-catalog/", SpatialCatalog.as_view()),
     path("spatial-catalog/rooms/", SpatialRooms.as_view()),

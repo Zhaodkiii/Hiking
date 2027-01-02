@@ -370,6 +370,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                     .gesture(panelPan(from: .header))
                 ScrollView(.vertical) {
                     results
+                        .environment(\.homeStatsViewport, proxy.frame(in: .global))
                         .padding(.bottom, 76)
                         .background { HomeListAnchor(motion: motion) }
                 }

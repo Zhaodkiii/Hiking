@@ -15,6 +15,10 @@ extension HikingPublishedRoute {
     }
 }
 
+enum HomePhotoCarouselLayout {
+    static let aspectRatio: CGFloat = 3.0 / 2.0
+}
+
 struct HikingHomePhotoCarousel: View {
     let api: DestinationAPI
     let route: HikingPublishedRoute
@@ -28,10 +32,10 @@ struct HikingHomePhotoCarousel: View {
     @Namespace private var transition
 
     var body: some View {
-        let gallery = route.homePhotos
+        let gallery = preview ? route.homePhotos : Array(route.homePhotos.prefix(9))
         let hasTrack = route.geometry?.lines.contains { $0.count > 1 } == true
         if !gallery.isEmpty || hasTrack {
-            Color.clear.aspectRatio(preview ? 2.2 : 1.5, contentMode: .fit)
+            Color.clear.aspectRatio(preview ? 2.2 : HomePhotoCarouselLayout.aspectRatio, contentMode: .fit)
                 .overlay {
                     GeometryReader { frame in
                         ZStack {
@@ -45,17 +49,8 @@ struct HikingHomePhotoCarousel: View {
                             } else {
                                 carousel(gallery, size: frame.size)
                                 if hasTrack && !preview {
-                                    Button(action: showMap) {
-                                        DestinationTrailPreview(destination: nil, routes: [route],
-                                                                previewHeight: 62, showAll: true)
-                                            .frame(width: 62, height: 62)
-                                            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.white, lineWidth: 2) }
-                                            .contentShape(.rect)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(L10n.ui("在地图查看") + route.title)
-                                    .padding(14)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                                    HomeMapInset(api: api, place: nil, routes: [route],
+                                                 title: route.title, action: showMap)
                                 }
                             }
                         }
@@ -97,46 +92,101 @@ struct HikingHomePhotoCarousel: View {
     }
 
     private func pages(_ photos: [HikingRoutePhotoStrip.Photo], size: CGSize) -> some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(photos.indices, id: \.self) { index in
-                    Button {
-                        if preview { presented = photos[index] } else { open() }
-                    } label: {
-                        HikingRoutePublicThumbnail(api: api, route: route, fileID: photos[index].thumbnailFileId,
-                                                   width: size.width, height: size.height, showsLoadingStatus: false)
-                        .frame(width: size.width, height: size.height)
-                        .clipped().contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .matchedTransitionSource(id: photos[index].id, in: transition)
-                    .accessibilityLabel(L10n.ui("{1}，照片 {2}，共 {3} 张", "\(route.title)", "\(index + 1)", "\(photos.count)"))
-                }
-            }.scrollTargetLayout()
+        HomePhotoPages(count: photos.count, page: $page, syncPreview: preview) { index in
+            Button {
+                if preview { presented = photos[index] } else { open() }
+            } label: {
+                HikingRoutePublicThumbnail.homeDisplay(api: api, route: route, photo: photos[index], size: size)
+                .frame(width: size.width, height: size.height)
+                .clipped().contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .matchedTransitionSource(id: photos[index].id, in: transition)
+            .accessibilityLabel(L10n.ui("{1}，照片 {2}，共 {3} 张", "\(route.title)", "\(index + 1)", "\(photos.count)"))
         }
-        .scrollPosition(id: $page, anchor: .center)
-        .scrollTargetBehavior(.paging)
-        .scrollIndicators(.hidden)
-        .background(Color(uiColor: .secondarySystemBackground))
         .task(id: WarmupKey(server: api.baseURL, version: route.versionId, page: page,
-                             files: photos.map(\.thumbnailFileId)), priority: .utility) {
+                             files: photos.map(\.fileId)), priority: .utility) {
             guard let page, photos.indices.contains(page), photos.count > 1 else { return }
             // Skip transient pages during rapid swipes and cards scrolling offscreen.
             try? await Task.sleep(for: .milliseconds(120))
-            for offset in [1, -1, 2, -2] {
+            for offset in [1, -1] {
                 let index = page + offset
                 guard photos.indices.contains(index) else { continue }
                 guard !Task.isCancelled, !route.blockedForImageRead(api) else { return }
-                await route.warmHomeThumbnail(api, fileID: photos[index].thumbnailFileId,
-                                              width: size.width, height: size.height)
+                await route.warmHomeDisplay(api, fileID: photos[index].fileId)
             }
         }
+    }
+}
+
+struct HomeMapInset: View {
+    let api: DestinationAPI
+    let place: HikingDestination?
+    let routes: [HikingPublishedRoute]
+    let title: String
+    var paletteOffset = 0
+    var expandedSize: CGSize? = nil
+    let action: () -> Void
+
+    var body: some View {
+        let size = expandedSize ?? CGSize(width: 62, height: 62)
+        let expanded = expandedSize != nil
+        Button(action: action) {
+            HomeTrailSnapshot(routes: routes, place: place, paletteOffset: paletteOffset, areaAPI: api)
+                .frame(width: size.width, height: size.height)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .clipShape(.rect(cornerRadius: 13))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 13).strokeBorder(.white, lineWidth: 2)
+                        .opacity(expanded ? 0 : 1)
+                }
+                .shadow(color: .black.opacity(expanded ? 0 : 0.2), radius: 3, y: 1)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.ui("在地图查看") + title)
+        .padding(expanded ? 0 : 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+    }
+}
+
+struct HomePhotoPages<Content: View>: View {
+    let count: Int
+    @Binding var page: Int?
+    var syncPreview = false
+    @ViewBuilder let content: (Int) -> Content
+
+    @ViewBuilder var body: some View {
+        if syncPreview {
+            pager.scrollPosition(id: $page, anchor: .center)
+        } else {
+            // Observe list cards without driving the scroll offset as images load.
+            pager.onScrollGeometryChange(for: Int.self) { geometry in
+                let x = geometry.contentOffset.x + geometry.contentInsets.leading
+                return Int((x / max(1, geometry.containerSize.width)).rounded())
+            } action: { _, index in
+                page = max(0, min(index, count - 1))
+            }
+        }
+    }
+
+    private var pager: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(0..<count, id: \.self) { index in
+                    content(index).containerRelativeFrame(.horizontal).id(index)
+                }
+            }.scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollIndicators(.hidden)
+        .background(Color(uiColor: .secondarySystemBackground))
         .overlay(alignment: .bottom) {
-            if photos.count > 1 {
-                let current = min(page ?? 0, photos.count - 1)
-                let first = max(0, min(current - 2, photos.count - 5))
+            if count > 1 {
+                let current = min(page ?? 0, count - 1)
+                let first = max(0, min(current - 2, count - 5))
                 HStack(spacing: 5) {
-                    ForEach(first..<min(first + 5, photos.count), id: \.self) { index in
+                    ForEach(first..<min(first + 5, count), id: \.self) { index in
                         Capsule().fill(.white.opacity(index == current ? 1 : 0.6))
                             .frame(width: index == current ? 18 : 6, height: 6)
                     }

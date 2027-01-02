@@ -211,7 +211,10 @@ class RequestLoggingMiddleware:
             None,
         )
         health = path == "/health/"
+        raw_map_window = path == "/api/v1/hiking/map-window/" and request.method == "GET"
         log_path = grouped or request.path
+        if raw_map_window:
+            log_path = request.get_full_path()
         io_enabled = (
             API_IO_ENABLED and not health and io_logger.isEnabledFor(logging.INFO)
         )
@@ -237,21 +240,27 @@ class RequestLoggingMiddleware:
                     "/admin/",
                 )
             )
+            if raw_map_window:
+                omit = False
             ai = path.startswith("/api/v1/ai/chat/")
-            headers = {} if omit else _headers_for_log(dict(request.headers))
-            body = (
-                "<redacted>"
-                if omit
-                else _body_for_log(request.body, request.content_type)
-            )
+            if raw_map_window:
+                headers = dict(request.headers)
+                body = _safe_decode_bytes(request.body)
+            else:
+                headers = {} if omit else _headers_for_log(dict(request.headers))
+                body = (
+                    "<redacted>"
+                    if omit
+                    else _body_for_log(request.body, request.content_type)
+                )
             if ai:
                 body = _redact_chat_ai_body(body)
             io_logger.info(
                 "HTTP 请求进入: %s %s headers=%s body=%s",
                 request.method,
                 log_path,
-                _short_repr(headers),
-                _short_repr(body),
+                json.dumps(headers, ensure_ascii=False) if raw_map_window else _short_repr(headers),
+                body if raw_map_window else _short_repr(body),
                 extra={
                     **base,
                     "content_type": request.content_type or "",
@@ -332,16 +341,22 @@ class RequestLoggingMiddleware:
                 extra=extra,
             )
         elif detailed:
-            out_headers = {} if omit else _headers_for_log(dict(response.headers))
+            if raw_map_window:
+                out_headers = dict(response.headers)
+            else:
+                out_headers = {} if omit else _headers_for_log(dict(response.headers))
             out_body = ""
             if not streaming:
-                out_body = (
-                    "<redacted>"
-                    if omit
-                    else _body_for_log(
-                        response.content, out_headers.get("Content-Type", "")
+                if raw_map_window:
+                    out_body = _safe_decode_bytes(response.content)
+                else:
+                    out_body = (
+                        "<redacted>"
+                        if omit
+                        else _body_for_log(
+                            response.content, out_headers.get("Content-Type", "")
+                        )
                     )
-                )
                 if ai:
                     out_body = _redact_chat_ai_body(out_body)
             details = {
@@ -361,8 +376,8 @@ class RequestLoggingMiddleware:
                 status,
                 duration,
                 size,
-                _short_repr(out_headers),
-                _short_repr(out_body),
+                json.dumps(out_headers, ensure_ascii=False) if raw_map_window else _short_repr(out_headers),
+                out_body if raw_map_window else _short_repr(out_body),
                 suffix,
                 extra=details,
             )

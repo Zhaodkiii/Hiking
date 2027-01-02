@@ -2,10 +2,13 @@
 
 from collections import defaultdict
 from math import floor, log2
+from random import Random
+from uuid import UUID
 
 from django.core.cache.backends.locmem import LocMemCache
 from django.db.models import Avg, Count, F, FloatField, Value, Window
 from django.db.models.functions import Coalesce, Floor, RowNumber
+from django.utils.timezone import now
 from rest_framework import serializers
 
 from common.response import success_response
@@ -90,6 +93,83 @@ def place_markers(places, west, south, east, north):
         row["id"] = str(row.pop("uuid"))
         row["aliases"] = []
     return list(rows)
+
+
+PHOTO_LIMIT = 9
+
+
+def route_photos(version, album, waypoints, day):
+    # Stable for the day so revalidation and pagination don't reshuffle visible cards.
+    photos = []
+    originals, thumbnails = set(), set()
+    for group in [album, *(w.get("photos") for w in waypoints or [] if isinstance(w, dict))]:
+        for photo in group or []:
+            if not isinstance(photo, dict):
+                continue
+            try:
+                original = str(UUID(str(photo.get("file_id"))))
+                thumbnail = str(UUID(str(photo.get("thumbnail_file_id"))))
+            except ValueError:
+                continue
+            if original in originals or thumbnail in thumbnails:
+                continue
+            originals.add(original)
+            thumbnails.add(thumbnail)
+            photos.append({"file_id": original, "thumbnail_file_id": thumbnail})
+    return Random(f"{version}:{day}").sample(photos, min(PHOTO_LIMIT, len(photos)))
+
+
+def place_photos(place):
+    guide = place.guide or {}
+    urls = [*(guide.get("photos") or []),
+            *(point.get("photo_url") for point in guide.get("sights") or [])]
+    return list(dict.fromkeys(url for url in urls if isinstance(url, str)
+                              and url.lower().startswith("https://")))[:PHOTO_LIMIT]
+
+
+def home_galleries(rows, places, *, supplement=True):
+    """Supplement incomplete pages without adding off-window routes to search results."""
+    day = now().date()
+    items = []
+    seen = defaultdict(set)
+    counts = defaultdict(int)
+    for row in rows:
+        version = row.published_version
+        item = s.route_data(version, compact=True, summary=True)
+        item["photos"] = route_photos(version.uuid, version.public_photos, version.public_waypoints, day)
+        items.append(item)
+        counts[row.destination_id] += 1
+        seen[row.destination_id].update(p["file_id"] for p in item["photos"])
+
+    own = {p.pk: place_photos(p) for p in places}
+    missing = {p.pk for p in places if p.published_count > counts[p.pk]
+               and (not counts[p.pk] or len(own[p.pk]) + len(seen[p.pk]) < PHOTO_LIMIT)}
+    previews = defaultdict(list)
+    if supplement and missing:
+        # One batched read for other published versions, then only fetch geometry
+        # for routes contributing to a card. No per-card queries or media URLs.
+        others = s.published_routes().filter(destination_id__in=missing).exclude(
+            pk__in=[r.pk for r in rows]
+        ).values_list("destination_id", "pk", "published_version__uuid",
+                      "published_version__public_photos", "published_version__public_waypoints")
+        selected = {}
+        for place, pk, version, album, points in others.iterator(chunk_size=50):
+            remaining = PHOTO_LIMIT - len(own[place]) - len(seen[place])
+            if remaining <= 0 and counts[place]:
+                continue
+            photos = [p for p in route_photos(version, album, points, day)
+                      if p["file_id"] not in seen[place]][:remaining]
+            if photos or (not counts[place] and own[place]):
+                selected[pk] = (version, photos)
+                seen[place].update(p["file_id"] for p in photos)
+                counts[place] += 1
+        for row in s.summary_routes().filter(pk__in=selected):
+            version, photos = selected[row.pk]
+            if row.published_version.uuid == version:
+                item = s.route_data(row.published_version, compact=True, summary=True)
+                item["photos"] = photos
+                previews[row.destination_id].append(item)
+    return items, own, previews
 
 
 class MapWindow(PublicJSONView):
@@ -220,7 +300,11 @@ class MapWindow(PublicJSONView):
             )
             keys, cursor = page(request, ranked.order_by("rank", "id"), f)
             ids = [key["id"] for key in keys]
-            by_id = s.summary_routes().in_bulk(ids)
+            by_id = s.route_queryset().defer(
+                "published_version__elevation_profile", "published_version__source_trim",
+                "destination__draft", "destination__guide", "published_version__primary_destination__draft",
+                "published_version__primary_destination__guide",
+            ).in_bulk(ids)
             rows = [
                 by_id[k["id"]]
                 for k in keys
@@ -243,6 +327,8 @@ class MapWindow(PublicJSONView):
             .filter(pk__in={r.destination_id for r in rows if r.destination_id})
             .order_by("pk")
         )
+        cards = [*parents, *extras]
+        items, own, previews = home_galleries(rows, cards, supplement=f["layer"] != "routes")
         destinations = [
             {
                 "id": str(p.uuid),
@@ -255,14 +341,16 @@ class MapWindow(PublicJSONView):
                 "summary": p.summary,
                 "aliases": [a.alias for a in p.aliases.all()],
                 "published_route_count": p.published_count,
-                "guide": {"photos": (p.guide or {}).get("photos", [])[:1]},
+                "boundary_object": s.boundary_object(p.active_boundary),
+                "guide": {"photos": own[p.pk]},
+                **({"preview_routes": previews[p.pk]} if previews[p.pk] else {}),
             }
-            for p in [*parents, *extras]
+            for p in cards
         ]
         return success_response(
             {
                 **markers,
-                "items": [s.route_summary(r) for r in rows],
+                "items": items,
                 "destinations": destinations,
                 "next_cursor": cursor or more,
             }
