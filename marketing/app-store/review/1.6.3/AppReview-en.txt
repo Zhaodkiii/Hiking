@@ -1,0 +1,18 @@
+Hello App Review,
+
+Thank you for identifying the framing issue. The attached walkthrough is supporting material for review. It shows the app running on an iPhone 18 Pro simulator with iOS 27.3, using the Simplified Chinese UI and simulated GPS. It was captured from a local Debug build of version 1.6.3. The import control labeled 导入 is a development tool in this build and is not needed for these steps.
+
+The hiking characters and animated route replay are features of the app. The promotional animation combines scenes and adds choreography, captions and a group photo. We do not claim that the entire promotional sequence appears as a single in-app screen.
+
+1. [00:00] Open 我的 (Profile), then 徒步形象 (Hiking avatar). Under 搭配, select 远足, 摄影, 向导 or 漫游. The character updates immediately. 外观 and 装备 let you preview different looks and equipment. Tap 保存 to keep a selection. No sign-in is required to preview these looks.
+
+2. [00:34] On 首页 (Home), tap the 麦理浩径 (MacLehose Trail) place marker in Hong Kong, or another place with multiple routes. Swipe left on the bottom 全部线路 carousel to display a route. The map highlights it. The next clip starts a separate free hike.
+
+3. [00:52] Tap 徒步记录 (Record), allow precise location when prompted and tap 开始 (Start). Move so the app can record several GPS points. Tap the pin icon, select 风景 (Scenery), then 保存标记 (Save marker). Tap the bottom time and distance panel to expand it. Tap pause, then hold the red stop button for about three seconds. Confirm if prompted. After the hike is saved, watch the animated hiker follow the track past the marker. On a camera-equipped device, the camera button also lets you take a trail photo. Camera capture is not shown in this simulator recording.
+
+Additional features and prerequisites
+• For live comments, sign in, start recording and open 地点 (Place). Enter a supported place and enable 显示弹幕. Messages from other participants in the same place appear on the map. A second signed-in participant can send a message for testing. The Place menu also offers 现场人员 and, where available, 共享位置.
+• To see teammates on the map, join the same team on separate accounts. While recording, open 队伍, enter the team details and enable 队内共享 for each participant who wishes to share. Positions depend on location access, connectivity and active sharing.
+• Off-route alerts require an active reference route and sufficiently accurate GPS readings away from it. The alert distance varies. No reviewer needs to leave a safe trail to verify the menus.
+
+These multi-user and off-route scenarios are described for context and are not shown in the attached single-device recording. Thank you for reviewing the walkthrough.
