@@ -33,6 +33,17 @@ class ExploreMapTest {
     }
 
     @Test
+    fun changingDistanceOrderDoesNotMoveTheSameCluster() {
+        val items = listOf(group(114.131), group(114.167))
+        val initial = cluster(items, 9.0).single()
+        val reversed = cluster(items.reversed(), 9.0).single()
+        assertEquals(initial.mapPin(), reversed.mapPin())
+        assertEquals(items.reversed(), reversed.groups)
+        val bins = items.map { DensityCell(it.point!!, 2, 1) }
+        assertEquals(densityBadges(bins, 9.0), densityBadges(bins.reversed(), 9.0))
+    }
+
+    @Test
     fun areaAccountsForPanelAndAntimeridian() {
         val view = MapViewport(45.0, -45.0, 178.0, -178.0, 0.0 to 180.0, 7.0)
         val area = view.uncovered(800f, 40f, 400f)

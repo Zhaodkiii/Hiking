@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 
 internal enum class MapControl {
     Account,
+    Teams,
     Layers,
     Locate,
 }
@@ -61,6 +62,19 @@ internal fun MapButton(symbol: MapControl, label: String, click: () -> Unit) {
                                     close()
                                 }
                             drawPath(shoulders, color)
+                        }
+                        MapControl.Teams -> {
+                            drawCircle(color, 3.4f, Offset(9f, 8f), style = stroke)
+                            drawCircle(color, 2.9f, Offset(17.2f, 8.6f), style = stroke)
+                            val shoulders = Path().apply {
+                                moveTo(1.7f, 19.1f)
+                                cubicTo(1.7f, 11.6f, 16.3f, 11.6f, 16.3f, 19.1f)
+                                close()
+                                moveTo(16.8f, 13.9f)
+                                quadraticTo(22.2f, 14.2f, 22.2f, 18.5f)
+                                lineTo(19f, 18.5f)
+                            }
+                            drawPath(shoulders, color, style = stroke)
                         }
                         MapControl.Layers -> {
                             val path =

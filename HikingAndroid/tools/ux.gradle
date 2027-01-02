@@ -1,0 +1,12 @@
+// ./gradlew -I tools/ux.gradle -PhikingDebugUrl=http://127.0.0.1:18291 :app:assembleDebug
+beforeProject { p ->
+  if (p.path == ':app') p.pluginManager.withPlugin('com.android.application') {
+    p.androidComponents.finalizeDsl { dsl ->
+      def debug = dsl.buildTypes.getByName('debug')
+      debug.applicationIdSuffix = '.ux'
+      debug.manifestPlaceholders.put('appLabel', '在路上 · 体验')
+      // Never reuse the package-restricted .dev or .local keys.
+      debug.manifestPlaceholders.put('amapApiKey', '')
+    }
+  }
+}

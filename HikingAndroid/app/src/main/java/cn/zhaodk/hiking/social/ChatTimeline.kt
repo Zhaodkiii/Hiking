@@ -90,6 +90,7 @@ internal fun ChatHeader(
     room: JSONObject?,
     back: () -> Unit,
     person: (String) -> Unit,
+    details: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val team = room?.optJSONObject("team")
@@ -98,6 +99,7 @@ internal fun ChatHeader(
     val title = room?.str("title") ?: tr("聊天", "Chat")
     val subtitle =
         when {
+            room?.optBoolean("team_ended") == true -> tr("队伍已结束 · 只读", "Team ended · Read only")
             team != null ->
                 tr("队伍群聊 · ${team.rows("members").size} 人", "Team · ${team.rows("members").size}")
             peer != null && peer.optBoolean("is_mutual") -> tr("互相关注", "Mutuals")
@@ -118,9 +120,10 @@ internal fun ChatHeader(
             Icon(Icons.Outlined.ChevronLeft, tr("返回", "Back"))
         }
         Row(
-            Modifier.widthIn(max = 182.dp).clickable(enabled = author != null) {
-                author?.let { person(it.str("id")) }
-            },
+            Modifier.widthIn(max = 174.dp).heightIn(min = 44.dp)
+                .clickable(enabled = author != null || details != null) {
+                    if (author != null) person(author.str("id")) else details?.invoke()
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

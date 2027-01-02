@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.exifinterface.media.ExifInterface
 import cn.zhaodk.hiking.core.Api
 import coil.compose.AsyncImage
@@ -162,6 +165,7 @@ internal fun Conversation(nav: Navigation, id: String) {
     val user = Api.userId ?: return
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("chat-drafts-" + Api.baseUrl.hashCode(), 0)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val recent = remember(user, id) { RecentChats(context, user, id) }
     var offline by remember(user, id) { mutableStateOf(false) }
     val draftKey = "$user/$id"
@@ -269,7 +273,9 @@ internal fun Conversation(nav: Navigation, id: String) {
                     watermark = page.str("watermark").ifBlank { "0" }
                     val last = fresh.lastOrNull()?.str("publish_seq").orEmpty()
                     if (
-                        last.isNotEmpty() &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            !choosePin && !schedule && report.isBlank() && review < 0 &&
+                            last.isNotEmpty() &&
                             list.firstVisibleItemIndex == 0 &&
                             page.optInt("unread_count") > 0
                     )
@@ -328,14 +334,21 @@ internal fun Conversation(nav: Navigation, id: String) {
         outbox.watch().collect { rows ->
             val settled = queued.any { old -> rows.none { it.str("client") == old.str("client") } }
             queued = rows
-            if (settled && filter.isBlank()) load.run { refresh(bootstrap = true) }
+            if (settled && filter.isBlank() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                load.run { refresh(bootstrap = true) }
         }
     }
     load.resync(filter.isBlank()) { refresh(bootstrap = true) }
-    LaunchedEffect(filter) { load.run { refresh(bootstrap = true) } }
+    // A recording or live map can cover this page without removing its composition.
+    // Reload the room before reconnecting, and never acknowledge hidden messages.
+    LaunchedEffect(lifecycle, filter) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            load.run { refresh(bootstrap = true) }
+        }
+    }
     val revision = room?.optInt("visibility_revision")
-    LaunchedEffect(revision, filter) {
-        if (revision != null && filter.isBlank())
+    LaunchedEffect(revision, filter, lifecycle) {
+        if (revision != null && filter.isBlank()) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             observe(id, revision, { watermark }) { event ->
                 when (event.str("type")) {
                     "access.revoked" -> {
@@ -359,6 +372,7 @@ internal fun Conversation(nav: Navigation, id: String) {
                         }
                 }
             }
+        }
     }
     val dark = isSystemInDarkTheme()
     if (choosePin)
@@ -442,12 +456,19 @@ internal fun Conversation(nav: Navigation, id: String) {
             alpha = .4f + .6f * enter.value
         }
     ) {
-        ChatHeader(room, nav::back, { person -> nav.go(Page("person", person, id)) }) {
-            if (room?.str("type") == "destination")
-                IconButton({ nav.go(Page("place-map", id)) }) {
+        val teamId = room?.optJSONObject("team")?.str("plan_id")
+        val destination = room?.str("destination_id")
+        ChatHeader(room, nav::back, { person -> nav.go(Page("person", person, id)) },
+            details = when {
+                !teamId.isNullOrBlank() -> { { nav.go(Page("live", teamId)) } }
+                !destination.isNullOrBlank() -> { { nav.placeMap(destination, id) } }
+                else -> null
+            }) {
+            if (room?.str("type") == "destination" && room?.str("state") == "open")
+                IconButton({ nav.placeMap(room?.str("destination_id").orEmpty(), id) }) {
                     Icon(Icons.Outlined.Map, "现场地图", tint = pine)
                 }
-            if (room?.optJSONObject("team") != null)
+            if (room?.optJSONObject("team") != null && room?.str("state") == "open")
                 IconButton({ nav.go(Page("positions", id)) }) {
                     Icon(Icons.Outlined.Map, "队友位置", tint = pine)
                 }

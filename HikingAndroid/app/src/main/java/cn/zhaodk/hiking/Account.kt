@@ -124,6 +124,7 @@ internal fun splitInternational(raw: String): Pair<String, String>? {
 fun LoginPage(close: () -> Unit) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
+    val privacyPolicy = cn.zhaodk.hiking.explore.rememberPrivacyPolicy()
     val pref = remember { ctx.getSharedPreferences("legal", 0) }
     var agreed by remember { mutableStateOf(pref.getBoolean("agreed", false)) }
     var prompt by remember { mutableStateOf(!agreed) }
@@ -415,7 +416,7 @@ fun LoginPage(close: () -> Unit) {
                         Text(tr(" 和 ", " & "), fontSize = 12.sp, color = Color.Gray)
                         Text(
                             tr("《隐私协议》", "Privacy"),
-                            Modifier.clickable { uri.openUri(policy) },
+                            Modifier.clickable { privacyPolicy() },
                             color = primary,
                             fontSize = 12.sp,
                         )
@@ -683,6 +684,7 @@ private fun OtpDigits(code: String, busy: Boolean, accent: Color, change: (Strin
 @Composable
 private fun ConsentPanel(prompt: Boolean, close: () -> Unit, accept: () -> Unit) {
     val uri = LocalUriHandler.current
+    val privacyPolicy = cn.zhaodk.hiking.explore.rememberPrivacyPolicy()
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = prompt
     AnimatedVisibility(visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(210))) {
@@ -742,7 +744,7 @@ private fun ConsentPanel(prompt: Boolean, close: () -> Unit, accept: () -> Unit)
                             Text(" 、", color = muted)
                             Text(
                                 "隐私协议",
-                                Modifier.clickable { uri.openUri(policy) },
+                                Modifier.clickable { privacyPolicy() },
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                             )

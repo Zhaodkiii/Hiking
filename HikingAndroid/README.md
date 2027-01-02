@@ -14,11 +14,31 @@ adb install -r app/build/outputs/apk/preview/app-preview.apk
 
 | 变体 | 包名 | 后台与用途 |
 | --- | --- | --- |
-| debug | cn.zhaodk.DreamHua.dev | 默认访问 http://127.0.0.1:18290/api/v1/ ，可用 hikingDebugUrl 指向其他开发环境 |
+| debug | cn.zhaodk.DreamHua.dev | 默认直连 https://diary-dev.dreamwhale.top/hiking/api/v1/ ，与 iOS debug 一致。可用 hikingDebugUrl 覆盖 |
+| debug 加 -PhikingLocalDatabase=true | cn.zhaodk.DreamHua.local | 在路上 · 本地，默认访问 http://127.0.0.1:18286/api/v1/ ，与演示包分开存储会话和录制数据 |
 | preview | cn.zhaodk.DreamHua | https://hiking.dreamwhale.top/api/v1/ ，使用机器的调试证书签名，关闭调试，供安装体验 |
 | release | cn.zhaodk.DreamHua | 同正式地址，默认产物未签名，需正式签名后分发 |
 
 预览版会对正式后台执行用户发起的操作。签名不同的同包名应用无法直接互相覆盖，切换证书前应先备份本机活动。调试版不会自动切换到生产。网络配置仅允许调试版访问回环地址和模拟器宿主地址的明文 HTTP。上传授权、接口密钥和私有证书均由 Django 端管理。
+
+## 真机直连开发后台
+
+默认调试版直接通过 HTTPS 访问开发后台，聊天使用同一主机和 `/hiking` 前缀的 WSS。无需在电脑上启动服务或转发端口。若手机已安装 `cn.zhaodk.DreamHua.local`，以下命令保留原包名和签名配置，覆盖安装为“在路上 · 开发”。会话按 API 地址隔离，切换后台后需重新登录。
+
+```sh
+./gradlew -PhikingLocalDatabase=true -PhikingDebugUrl=https://diary-dev.dreamwhale.top/hiking :app:assembleDebug
+adb -d install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+## 使用本机 Django 数据
+
+先确认本机 Django 绑定 127.0.0.1，已完成数据库迁移，并为本地测试隔离短信、推送、邮件和对象存储写入。客户端只访问 Django，不直接连接 MySQL。使用一台已启动的模拟器执行以下命令。
+
+```sh
+adb -e reverse tcp:18286 tcp:18286
+./gradlew -PhikingLocalDatabase=true :app:installDebug
+adb -e shell am start -n cn.zhaodk.DreamHua.local/cn.zhaodk.hiking.MainActivity
+```
 
 ## 隔离联调
 
@@ -29,6 +49,8 @@ adb install -r app/build/outputs/apk/preview/app-preview.apk
 ```
 
 服务启动后可在本机访问 [健康检查](http://127.0.0.1:18290/health/)。仅此脚本的 `--fixtures` 模式接受测试号 `13800000000` 和 `13800000001`，区号选 +86，验证码为 `135790`。临时库初始化武功山 3 条示意线路、6 支队伍、6 位同行用户和聊天会话。使用短事务、WAL 及 IMMEDIATE 写事务减少双端同时操作的锁冲突。关闭服务后测试数据会清除，下次启动需要重新登录。请勿把测试模式开到公网。
+
+在 `--fixtures` 后增加 `--scene` 会在临时库的武功山地点启动模拟行人和两支队伍。模拟器使用真实的位置租约、附近队伍和审批接口，跳过头像文件与活动文件上传。这个模式不会连接本机 MySQL，也不代表真实的边界核验结果。
 
 在第二个终端选择一台空白 Android 模拟器。设备测试会在本地测试库内创建测试会话、消息和活动。使用正式 URL 或已有登录会话会跳过联网用例。
 
@@ -47,7 +69,26 @@ adb shell am start -n cn.zhaodk.DreamHua.dev/cn.zhaodk.hiking.MainActivity
 
 手机号、邮箱和设备登录使用现有接口。Google 登录需要为 Android 包名及签名配置客户端，Gradle 属性 hikingGoogleWebClientId 传入公开的 Web 客户端 ID。服务端设置 GOOGLE_ANDROID_WEB_CLIENT_ID 和逗号分隔的 GOOGLE_ANDROID_CLIENT_IDS，分别用于校验受众和 Android 调用方。未配置时隐藏 Google 按钮。此次服务器变更保留 iOS 默认校验路径，无数据库迁移。未部署到线上。
 
-`tools/pack_plaza.py` 从 iOS 的 TrailPlaza.meshdata 生成 Android 的 trail.mesh。已包含转换产物，普通构建无需执行转换。资源来自同仓库的图标、晨光、草地、勋章、角色网格和回放音效。图层为 OSM、NASA GIBS 及用户导入的栅格 MBTiles。
+`tools/pack_plaza.py` 从 iOS 的 TrailPlaza.meshdata 生成 Android 的 trail.mesh。已包含转换产物，普通构建无需执行转换。资源来自同仓库的图标、晨光、草地、勋章、角色网格和回放音效。
+
+## 地图来源与授权
+
+从首页右上角的“图层 → 在线地图”、现场地图或徒步记录的“地图图层”切换。首次选择高德时展示独立的第三方 SDK 说明，接受后才加载高德。切回原生地图会撤回本机高德授权。原生地图保留现有 osmdroid 手势与 OSM、OpenTopoMap、NASA GIBS 数据。高德使用官方 Android 3D 地图 SDK 11.3.300，支持标准、卫星和混合显示。离线 MBTiles 仍走原有本地渲染路径。
+
+Gradle 按构建变体从 `~/.config/hiking/maps.properties` 读取独立的 Android 平台 Key。每行采用 `属性名=值`。只有本地调试包时只需首行。更改后重新构建安装。请限制配置文件读取权限，勿将其提交到仓库。
+
+| 构建 | 属性名 | 高德控制台对应包名 |
+| --- | --- | --- |
+| debug 加 `-PhikingLocalDatabase=true` | `AMAP_ANDROID_KEY` | `cn.zhaodk.DreamHua.local` |
+| debug 默认演示环境 | `AMAP_ANDROID_DEV_KEY` | `cn.zhaodk.DreamHua.dev` |
+| preview | `AMAP_ANDROID_PREVIEW_KEY` | `cn.zhaodk.DreamHua` 调试证书 |
+| release | `AMAP_ANDROID_RELEASE_KEY` | `cn.zhaodk.DreamHua` 正式证书 |
+
+Key 会编入安装包的 Manifest。必须在高德平台绑定包名及实际签名 SHA-1，发布签名与本地调试证书分别核对。没有对应 Key 或不支持的 CPU 架构会保留原生地图。分发前核对[官方 Android 配置](https://lbs.amap.com/api/android-sdk/guide/create-project/android-studio-create-project)和[隐私合规要求](https://lbs.amap.com/api/compliance-center/check-and-reference/sdkhgsy)，在对外隐私政策同步第三方使用范围。
+
+高德模式由 SDK 处理手势、相机、原生 Marker、Polyline 和 Polygon。现有样式渲染为标记图标，坐标交由高德管理。定位、轨迹计算和数据同步沿用现有逻辑。Django、GPX 和本地数据仍以 WGS84 存储。在高德显示时使用 SDK 的 GPS 坐标转换，回传点选位置时反向迭代。切换时根据 SDK 投影校准缩放，保留视口。平移时保留同一账号、同一筛选下的标记到新视口结果返回，列表和分页仍按请求范围隔离。
+
+模拟器回归使用本地测试构建和 NativeGesturesTest 的 mapCapture 开关。先切到高德首页，再执行手势测试。屏幕录制可用 [跨端平移误差检测](../HikingHarmony/tools/check-pan.py) 复核，具体参数见 [地图回归说明](../HikingHarmony/README.md#地图手势回归)。
 
 ## 推送与联调证据
 

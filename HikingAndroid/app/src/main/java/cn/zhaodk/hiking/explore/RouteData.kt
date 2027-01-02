@@ -174,14 +174,14 @@ internal data class Group(
 internal data class Discovery(
     val routes: List<Route> = emptyList(),
     val places: List<Place> = emptyList(),
-    val clusters: List<MapPin> = emptyList(),
+    val clusters: List<DensityCell> = emptyList(),
     val cursor: String = "",
 ) {
     fun extend(page: Discovery) =
         Discovery(
             (routes + page.routes).distinctBy { it.id },
             (places + page.places).distinctBy { it.id },
-            (clusters + page.clusters).distinctBy { it.id },
+            (clusters + page.clusters).distinctBy { it.point },
             page.cursor,
         )
 
@@ -216,12 +216,7 @@ internal data class Discovery(
                 json.rows("destinations").map { Place(it) },
                 json.rows("clusters").mapNotNull {
                     val point = it.coords() ?: return@mapNotNull null
-                    val count = it.optInt("routes")
-                    val places = it.optInt("places")
-                    val title =
-                        if (count > 0) cn.zhaodk.hiking.core.tr("$count 条线路", "$count routes")
-                        else cn.zhaodk.hiking.core.tr("$places 个地点", "$places places")
-                    MapPin("density-$point", point, title, count + places, badge = true)
+                    DensityCell(point, it.optInt("routes"), it.optInt("places"))
                 },
                 json.text("next_cursor"),
             )

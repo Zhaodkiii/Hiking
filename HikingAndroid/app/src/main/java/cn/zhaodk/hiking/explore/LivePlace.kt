@@ -6,16 +6,18 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -23,13 +25,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import cn.zhaodk.hiking.recording.Recorder
+import cn.zhaodk.hiking.recording.Store
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.*
@@ -37,7 +48,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.zhaodk.hiking.core.*
 import cn.zhaodk.hiking.social.CHAT
-import cn.zhaodk.hiking.social.Portrait
+import cn.zhaodk.hiking.social.ChatOutbox
+import cn.zhaodk.hiking.social.PhotoReview
+import cn.zhaodk.hiking.social.isChatCamera
+import cn.zhaodk.hiking.social.rememberChatCamera
 import cn.zhaodk.hiking.social.PositionAccumulator
 import cn.zhaodk.hiking.social.QuickChat
 import cn.zhaodk.hiking.social.instant
@@ -64,14 +78,14 @@ internal fun trailTint(index: Int) =
         .toInt()
 
 @Composable
-private fun visitors(roomId: String?, owner: String?): List<JSONObject> {
+private fun visitors(roomId: String?, owner: String?): List<JSONObject>? {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var latest by remember(roomId, owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var latest by remember(roomId, owner) { mutableStateOf<List<JSONObject>?>(null) }
     LaunchedEffect(roomId, owner, lifecycle) {
         if (roomId == null || owner == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val buffer = PositionAccumulator(roomId, false)
-            var points = emptyList<JSONObject>()
+            var points: List<JSONObject>? = null
             try {
                 withContext(AccountScope(owner)) {
                     val session = this
@@ -96,16 +110,35 @@ private fun visitors(roomId: String?, owner: String?): List<JSONObject> {
                         }
                     }
                     while (isActive) {
-                        latest = activeVisitors(points, Instant.now())
+                        latest = points?.let { activeVisitors(it, Instant.now()) }
                         delay(1000)
                     }
                 }
             } finally {
-                latest = emptyList()
+                latest = null
             }
         }
     }
     return latest
+}
+
+internal enum class LiveRouteVisibility {
+    Waiting, Preview, Shown, Hidden;
+
+    val visible get() = this == Shown || this == Preview
+    fun receive(otherPeoplePresent: Boolean) = when (this) {
+        Waiting, Preview -> if (otherPeoplePresent) Hidden else Shown
+        else -> this
+    }
+    fun toggle() = if (visible) Hidden else Shown
+}
+
+private suspend fun RouteStore.fullReference(route: Route): SegmentedTrack {
+    val metadata = this.route(route)
+    check(metadata.matches(route) && !metadata.json.optBoolean("demo"))
+    val lines = reference(metadata)
+    check(lines.isNotEmpty() && lines.all { it.size >= 2 })
+    return metadata.track(lines)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,6 +150,8 @@ internal fun LivePlace(
     initialTile: Int,
     onPlace: (Place) -> Unit,
     onRoute: (Route) -> Unit,
+    showNearby: Boolean,
+    changeNearby: (Boolean) -> Unit,
     close: () -> Unit,
 ) {
     val initial = group.place ?: return
@@ -124,11 +159,19 @@ internal fun LivePlace(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyboard = LocalFocusManager.current
+    val appear = remember { Animatable(0f) }
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(initial.id) {
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+        appear.animateTo(1f, tween(340))
+    }
     val size = LocalWindowInfo.current.containerSize
     val dp = LocalDensity.current.density
+    var attributionHeight by remember { mutableIntStateOf(98) }
+    var visitorHeight by remember { mutableIntStateOf(98) }
     var place by remember { mutableStateOf(initial) }
     var routes by remember { mutableStateOf(group.routes) }
-    var active by remember { mutableStateOf<String?>(null) }
+    var active by remember { mutableStateOf(group.routes.singleOrNull()?.takeIf { initial.count == 1 }?.version) }
     var failed by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var more by remember { mutableStateOf(false) }
@@ -137,7 +180,10 @@ internal fun LivePlace(
     var tile by remember { mutableIntStateOf(initialTile) }
     var showPeople by remember { mutableStateOf(true) }
     var showComments by remember { mutableStateOf(true) }
-    var showTrails by remember { mutableStateOf(true) }
+    var visibility by remember { mutableStateOf(
+        if (owner == null) LiveRouteVisibility.Shown else LiveRouteVisibility.Waiting
+    ) }
+    val showTrails = visibility.visible
     var composing by remember { mutableStateOf(false) }
     var sharePrompt by remember { mutableStateOf(false) }
     var duration by remember { mutableIntStateOf(0) }
@@ -148,71 +194,223 @@ internal fun LivePlace(
     var locating by remember { mutableStateOf(false) }
     var preparing by remember { mutableStateOf(false) }
     var waitingForShare by remember { mutableStateOf(false) }
-    val room = place.json.text("room_id").takeIf { it.isNotBlank() && owner != null }
-    val chat = key(refresh) { rememberQuickChat(room) }
+    var viewport by remember { mutableStateOf<MapViewport?>(null) }
+    var routeBusy by remember { mutableStateOf(false) }
+    var reconnect by remember { mutableIntStateOf(0) }
+    var connection by remember { mutableStateOf<String?>(null) }
+    var room by remember(owner) { mutableStateOf(
+        initial.json.text("room_id").takeIf { it.isNotBlank() && owner != null }) }
+    var detailRetry by remember { mutableIntStateOf(0) }
+    var detailFailed by remember { mutableStateOf(false) }
+    var preparationFailure by remember { mutableStateOf(false) }
+    var locationError by remember { mutableStateOf(false) }
+    var boundary by remember { mutableStateOf<List<List<LatLon>>>(emptyList()) }
+    var recenter by remember { mutableIntStateOf(0) }
+    val nearby = rememberNearbyTeams(showNearby, viewport) { _, id -> actions.room?.invoke("teammap:$id") }
+    val chat = key(reconnect) { rememberQuickChat(room) }
     val caps = chat.room?.options("capabilities").orEmpty()
-    val people = visitors(room.takeIf { showPeople && "avatar" in caps }, owner)
+    val snapshot = visitors(room.takeIf { showPeople && "avatar" in caps }, owner)
+    val people = snapshot.orEmpty()
     val viewer = people.find { it.text("session_id") == selectedPerson }
-    val selected = routes.find { it.id == active }
-    val visible = if (!showTrails) emptyList() else selected?.let { listOf(it) } ?: routes
-    val lines = remember(visible) { visible.flatMap { it.preview } }
-    val colors =
-        remember(visible, routes) {
-            visible.flatMap { item -> item.preview.map { trailTint(routes.indexOf(item)) } }
+    val inspected = rememberVisitorHike(viewer, owner)
+    var markerId by remember(selectedPerson) { mutableStateOf<String?>(null) }
+    var following by remember(selectedPerson) { mutableStateOf(false) }
+    var savedView by remember { mutableStateOf<MapFocus?>(null) }
+    val markerPins = remember(inspected.markers) {
+        inspected.markers.map { mark -> MapPin("mark:" + mark.text("id"),
+            requireNotNull(mark.coords()), mark.text("title"), waypoint = true) }
+    }
+    fun dismissVisitor() {
+        selectedPerson = null
+        savedView?.let { focus = it }
+        savedView = null
+    }
+    LaunchedEffect(viewer, following, inspected.activity) {
+        if (viewer == null) {
+            if (selectedPerson != null) dismissVisitor()
+            return@LaunchedEffect
         }
-    val pins =
-        remember(people) {
-            people.mapNotNull { item ->
-                val point = item.optJSONObject("center")?.coords() ?: return@mapNotNull null
-                MapPin(
-                    item.text("session_id"),
-                    point,
-                    item.optJSONObject("author")?.text("name").orEmpty(),
-                    avatar = item.optJSONObject("author")?.text("avatar_url").orEmpty(),
-                )
+        if (following) viewer.optJSONObject("center")?.coords()?.let {
+            focus = homeFrame(it, 550.0, (size.width / dp).toInt(), (size.height / dp).toInt(), 230)
+        }
+    }
+    LaunchedEffect(inspected.activity) {
+        if (inspected.lines.isNotEmpty()) focus = focusBounds(inspected.lines.flatten(),
+            (size.width / dp).toInt(), (size.height / dp).toInt(), 265, 18.0)
+    }
+    val selected = routes.find { it.version == active }
+    val currentRoute = selected?.takeIf { showTrails && !it.json.optBoolean("demo") }
+    val details = remember { mutableStateMapOf<String, SegmentedTrack>() }
+    val detail = currentRoute?.let { details[it.version] }
+    val recordState by Recorder.state.collectAsState()
+    val history = remember { Store.get(context) }
+    val revision by history.historyRevision.collectAsState()
+    val account = Api.userId.orEmpty()
+    val savedDraft by produceState(false, account, revision) {
+        value = withContext(Dispatchers.IO) { history.draft(account) != null }
+    }
+    val activeHike = recordState.hike?.takeIf { it.owner == account && !it.complete }
+    val paused = activeHike?.let { it.pauseReason != null } ?: true.takeIf { savedDraft }
+    fun prepare(free: Boolean = false) {
+        if (preparing) return
+        preparationFailure = false
+        preparing = true
+        scope.launch {
+            try {
+                val reference = if (free || paused != null || currentRoute == null) emptyList()
+                    else store.fullReference(currentRoute)
+                ensureActive()
+                if (Api.userId.orEmpty() != account) return@launch
+                val channel = chat.room?.takeIf { it.text("destination_id") == place.id && it.text("room_id") == room }
+                val entry = MapRecordingEntry(account, roomId = channel?.text("room_id").orEmpty(),
+                    roomName = place.name, comments = showComments, destinationId = channel?.text("destination_id"),
+                    reference = reference)
+                if (actions.mapRecord != null) actions.mapRecord.invoke(entry) else actions.record(reference)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                preparationFailure = true
+            } finally {
+                preparing = false
             }
         }
-    LaunchedEffect(refresh) {
-        failed = false
+    }
+    LaunchedEffect(initial.id, owner, reconnect) {
+        connection = null
         try {
-            val row =
-                Api.get("hiking/spatial-catalog/?destinations=${initial.id}").rows().single {
-                    it.text("id") == initial.id
-                }
+            val row = Api.get("hiking/spatial-catalog/?destinations=${initial.id}").rows().single { it.text("id") == initial.id }
             place = Place(row)
-            if (routes.size != place.count || routes.any { it.preview.isEmpty() }) {
-                val all = mutableListOf<Route>()
-                val visited = mutableSetOf<String>()
-                var next = ""
-                do {
-                    check(visited.add(next))
-                    val page =
-                        Api.get(
-                            "hiking/destinations/${place.id}/routes/?limit=100" +
-                                if (next.isBlank()) "" else "&cursor=${Uri.encode(next)}"
-                        )
-                    all += page.rows().map { Route(it) }
-                    next = page.text("next_cursor")
-                } while (next.isNotEmpty())
-                routes = all.distinctBy { it.id }
-                if (routes.none { it.id == active }) active = null
-            }
+            room = row.text("room_id").takeIf { it.isNotBlank() && owner != null }
+            if (room == null) connection = tr("现场聊天暂未开放 · 重试", "Chat unavailable · Retry")
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            failed = true
+            connection = tr("现场连接失败 · 重试", "Connection failed · Retry")
         }
     }
-    LaunchedEffect(lines, size, tile) {
-        val points = lines.flatten().ifEmpty { listOfNotNull(place.center) }
-        focus =
-            focusBounds(
-                points,
-                (size.width / dp).toInt(),
-                (size.height / dp).toInt(),
-                if (showTrails) 300 else 150,
-                if (lines.isEmpty()) 12.0 else 16.0,
-            )
+    LaunchedEffect(place.id, place.json.text("boundary_revision")) {
+        val descriptor = place.json.optJSONObject("boundary_object") ?: return@LaunchedEffect
+        boundary = emptyList()
+        try {
+            boundary = store.geometry(place.id, descriptor, true)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* A missing optional overlay does not block map browsing. */ }
+    }
+    LaunchedEffect(initial.id) {
+        delay(1000)
+        if (visibility == LiveRouteVisibility.Waiting) visibility = LiveRouteVisibility.Preview
+    }
+    LaunchedEffect(snapshot) {
+        if (snapshot != null) visibility = visibility.receive(snapshot.any { !it.optBoolean("is_mine") && !it.optBoolean("mine") })
+    }
+    LaunchedEffect(currentRoute?.version, detailRetry) {
+        detailFailed = false
+        if (currentRoute == null || detail != null) return@LaunchedEffect
+        delay(120)
+        try {
+            val full = store.fullReference(currentRoute)
+            ensureActive()
+            if (details.size >= 3) details.remove(details.keys.first())
+            details[currentRoute.version] = full
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { detailFailed = true }
+    }
+    val tracks = remember(routes, selected, detail, showTrails) {
+        if (!showTrails) emptyList() else routes.sortedBy { it == selected }.flatMap { route ->
+            val segments = if (route == selected) detail?.segments ?: route.preview else route.preview
+            segments.map { route.version to it }
+        }
+    }
+    val lines = remember(tracks) { tracks.map { it.second } }
+    val colors = remember(tracks, routes, selected) {
+        val palette = routes.mapIndexed { index, route -> route.version to trailTint(index) }.toMap()
+        tracks.map { (id, _) ->
+            val tint = palette.getValue(id)
+            if (selected != null && id != selected.version) (tint and 0xffffff) or 0x47000000 else tint
+        }
+    }
+    val visitors = remember(people, viewport?.zoom, selectedPerson) {
+        groupVisitors(people.mapNotNull { item ->
+            val point = item.optJSONObject("center")?.coords() ?: return@mapNotNull null
+            val author = item.optJSONObject("author")
+            val mine = item.optBoolean("is_mine") || item.optBoolean("mine")
+            MapPin(item.text("session_id"), point, if (mine) tr("我", "Me") else author?.text("name").orEmpty(),
+                avatar = author?.text("avatar_url").orEmpty(), visitor = true, mine = mine,
+                avatarLook = (item.optJSONObject("look") ?: author?.optJSONObject("avatar_look"))?.toString())
+        }, viewport?.zoom ?: 14.0, selectedPerson)
+    }
+    var chooser by remember { mutableStateOf(emptySet<String>()) }
+    // Resolve IDs against each fresh visibility snapshot; never display an expired session.
+    val choices = visitors.flatten().filter { it.id in chooser }.sortedWith(compareBy({ it.label }, { it.id }))
+    LaunchedEffect(choices.isEmpty()) { if (choices.isEmpty()) chooser = emptySet() }
+    fun inspect(id: String) {
+        if (people.none { it.text("session_id") == id }) return
+        chooser = emptySet()
+        keyboard.clearFocus()
+        if (selectedPerson == null) savedView = viewport?.let { MapFocus(it.center, it.zoom) }
+        selectedPerson = id
+    }
+    val pins = remember(visitors, place, selected, tracks, chat.room) {
+        buildList {
+            if (selected == null) place.center?.let { add(MapPin("live-place", it, place.name, waypoint = true)) }
+            else {
+                addAll(routeEndpoints(tracks.filter { it.first == selected.version }.map { it.second }))
+            }
+            (chat.room?.rows("places").orEmpty() + place.guide.rows("sights"))
+                .distinctBy { it.text("name") }.forEach { sight ->
+                    val point = sight.optJSONObject("point")?.coords() ?: sight.coords() ?: return@forEach
+                    add(MapPin("sight:" + sight.text("name"), point, sight.text("name"), waypoint = true))
+                }
+            visitors.forEach { group ->
+                add(if (group.size == 1) group.first() else group.first().copy(count = group.size, avatar = null, avatarLook = null))
+            }
+        }
+    }
+    LaunchedEffect(refresh, place.count) {
+        failed = false
+        val all = mutableListOf<Route>()
+        try {
+            if (routes.isEmpty() || routes.size != place.count || routes.any { it.preview.isEmpty() }) {
+                routeBusy = true
+                val visited = mutableSetOf<String>()
+                var next = ""
+                do {
+                    if (!visited.add(next)) break
+                    val page = Api.get("hiking/destinations/${place.id}/routes/?limit=100" +
+                        if (next.isBlank()) "" else "&cursor=${Uri.encode(next)}")
+                    all += page.rows().map { Route(it) }
+                    next = page.text("next_cursor")
+                } while (next.isNotEmpty())
+                routes = all.distinctBy { it.version }
+                if (routes.none { it.version == active }) active = null
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            failed = true
+            if (routes.isEmpty()) routes = all.distinctBy { it.version }
+        } finally { routeBusy = false }
+    }
+    // The full track can extend well beyond the preview. Fit it only if the user
+    // has not already moved the camera or chosen a separate focus target.
+    var cameraTouched by remember { mutableStateOf(false) }
+    fun frameRoute() {
+        val points = (detail?.segments ?: selected?.preview).orEmpty().flatten()
+            .ifEmpty { routes.flatMap { it.preview.flatten() } }
+        val width = (size.width / dp).toInt()
+        val height = (size.height / dp).toInt()
+        focus = if (points.isEmpty()) place.center?.let { homeFrame(it, 3500.0, width, height, 44) }
+            // Keep the outer visitor bubbles clear of the fixed right-hand map buttons.
+            // Use route-detail padding once the user explicitly selects a trail.
+            else focusBounds(points, if (selected == null) (width - 86).coerceAtLeast(180) else width,
+                height, 238, 17.0)
+    }
+    LaunchedEffect(active, size, recenter) {
+        cameraTouched = false
+        frameRoute()
+    }
+    // A network response must not undo a pan, a zoom, or following a visitor.
+    LaunchedEffect(routes, detail) {
+        if (!cameraTouched && selectedPerson == null && !locating && location == null) frameRoute()
     }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -220,7 +418,7 @@ internal fun LivePlace(
             if (waitingForShare && grants[Manifest.permission.ACCESS_FINE_LOCATION] == true)
                 sharing = duration
             else if (!waitingForShare && grants.values.any { it }) locating = true
-            else context.message(tr("未获得定位权限", "Location permission denied"))
+            else locationError = true
         }
     fun requestFix(share: Boolean) {
         if (
@@ -245,9 +443,10 @@ internal fun LivePlace(
     LaunchedEffect(locating) {
         if (!locating) return@LaunchedEffect
         try {
+            cameraTouched = true
             location = context.currentPosition()
-            location?.let { focus = MapFocus(it, 15.0) }
-                ?: context.message(tr("暂时无法定位", "Location unavailable"))
+            location?.let { focus = homeFrame(it, 1100.0, (size.width / dp).toInt(), (size.height / dp).toInt(), 44) }
+                ?: run { locationError = true }
         } finally {
             locating = false
         }
@@ -277,28 +476,87 @@ internal fun LivePlace(
             if (sharing == minutes) sharing = 0
         }
     }
-    BackHandler { if (composing) keyboard.clearFocus() else close() }
+    var hasPhotos by remember { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
+    fun exit() { if (hasPhotos) confirmExit = true else close() }
+    BackHandler {
+        when {
+            composing -> keyboard.clearFocus()
+            markerId != null -> markerId = null
+            selectedPerson != null -> dismissVisitor()
+            else -> exit()
+        }
+    }
+    if (confirmExit) AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        title = { Text(tr("放弃未发送的图片并退出现场？", "Discard unsent photos and leave?")) },
+        confirmButton = { TextButton(close) { Text(tr("放弃图片并退出", "Discard and leave"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ confirmExit = false }) { Text(tr("取消", "Cancel")) } },
+    )
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         TrailMap(
             Modifier.fillMaxSize(),
-            lines = lines,
-            lineColors = colors,
+            lines = lines + inspected.lines,
+            lineColors = colors + List(inspected.lines.size) { 0xff07834e.toInt() },
             location = location,
-            pins = pins,
+            pins = pins + nearby.pins + markerPins,
+            boundary = boundary,
+            hybrid = tile == 3,
+            onWindow = { viewport = it },
+            onMapReady = { map ->
+                val slop = android.view.ViewConfiguration.get(map.context).scaledTouchSlop
+                var startX = 0f
+                var startY = 0f
+                map.setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            if (map.isAnimating) map.controller.stopAnimation(false)
+                            startX = event.x
+                            startY = event.y
+                        }
+                        android.view.MotionEvent.ACTION_MOVE -> if (event.pointerCount > 1 ||
+                            kotlin.math.hypot(event.x - startX, event.y - startY) > slop) {
+                            cameraTouched = true
+                            following = false
+                        }
+                    }
+                    false
+                }
+            },
             focus = focus,
+            animateFocus = !following,
             autoFit = false,
             offline = tile == 2,
             satellite = tile == 1,
-            attributionBottom = 98,
-            onPin = { selectedPerson = it },
-            onTap = { keyboard.clearFocus() },
+            attributionBottom = if (viewer == null) attributionHeight else visitorHeight,
+            onPin = { id ->
+                if (id.startsWith("mark:")) markerId = id.removePrefix("mark:")
+                else if (!nearby.select(id)) {
+                    visitors.firstOrNull { it.first().id == id }?.let { group ->
+                        if (group.size == 1) inspect(id)
+                        else {
+                            keyboard.clearFocus()
+                            chooser = group.map { it.id }.toSet()
+                        }
+                    }
+                }
+            },
+            onTap = { point ->
+                keyboard.clearFocus()
+                if (viewer == null && showTrails) closestTrack(point, viewport?.zoom ?: focus?.zoom ?: 14.0, tracks)?.let {
+                    active = it
+                    visibility = LiveRouteVisibility.Shown
+                }
+            },
         )
         Column(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(14.dp, 6.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(14.dp, 6.dp).graphicsLayer {
+                alpha = appear.value
+            },
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                RoundAction(Icons.Outlined.Close, tr("退出现场", "Close"), close, 46)
+                RoundAction(Icons.Outlined.Close, tr("退出现场", "Close"), ::exit, 46)
                 Spacer(Modifier.weight(1f))
                 Surface(
                     Modifier.widthIn(max = 200.dp).clickable { onPlace(place) },
@@ -336,6 +594,10 @@ internal fun LivePlace(
                         46,
                     )
                     DropdownMenu(more, { more = false }) {
+                        DropdownMenuItem({ Text(tr("队伍", "Teams")) }, {
+                            more = false
+                            actions.room?.invoke(teamPanelTarget(viewport))
+                        }, leadingIcon = { Icon(Icons.Outlined.Group, null) })
                         DropdownMenuItem(
                             { Text(tr("地点详情", "Place details")) },
                             {
@@ -383,160 +645,130 @@ internal fun LivePlace(
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface.copy(.93f)) {
-                    TextButton({ list = true }) {
-                        Icon(Icons.Outlined.List, null)
-                        Text(tr("全部线路", "All routes"))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (detailFailed && currentRoute != null) FilledTonalButton({ detailRetry++ }) {
+                        Text(tr("当前为简图，重试", "Preview only · Retry"), fontSize = 12.sp)
                     }
+                    if (showComments && room != null) LiveComments(chat,
+                        { room?.let { actions.room?.invoke(it) } },
+                        { person -> room?.let { actions.room?.invoke("mapprofile:$it:$person") } })
                 }
-                Spacer(Modifier.weight(1f))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box {
-                        RoundAction(
-                            Icons.Outlined.Layers,
-                            tr("图层", "Layers"),
-                            { layers = true },
-                            46,
-                        )
-                        DropdownMenu(layers, { layers = false }) {
-                            listOf(
-                                    tr("标准地图", "Standard"),
-                                    tr("卫星地图", "Satellite"),
-                                    tr("离线底图", "Offline"),
-                                )
-                                .forEachIndexed { i, name ->
-                                    if (i != 2 || context.rasterMap().exists())
-                                        DropdownMenuItem(
-                                            { Text(name) },
-                                            {
-                                                tile = i
-                                                layers = false
-                                            },
-                                            leadingIcon = {
-                                                if (tile == i) Icon(Icons.Outlined.Check, null)
-                                            },
-                                        )
-                                }
-                        }
-                    }
-                    RoundAction(
-                        Icons.Outlined.NearMe,
-                        tr("定位到我", "Locate me"),
-                        { requestFix(false) },
-                        46,
-                    )
-                    RoundAction(
-                        if (showTrails) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                        tr("显示线路", "Show routes"),
-                        { showTrails = !showTrails },
-                        46,
-                    )
-                }
+                Spacer(Modifier.width(4.dp))
+                LiveMapControls(showTrails, locating, location != null,
+                    { layers = true }, { requestFix(false) }, { visibility = visibility.toggle() },
+                    { location = null; recenter++ })
             }
         }
         Column(
-            Modifier.align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(bottom = 8.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { attributionHeight = (it.height / dp).toInt() + 4 }
+                .navigationBarsPadding().imePadding()
+                .then(if (viewer == null) Modifier else Modifier.height(0.dp).clipToBounds())
+                .graphicsLayer {
+                    alpha = appear.value
+                    translationY = this.size.height * (1f - appear.value)
+                }
+                .padding(bottom = if (composing) 0.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (showComments && !composing && room != null) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    chat.messages.takeLast(3).forEach { msg ->
-                        val author = msg.optJSONObject("author")
-                        val name = author?.text("name").orEmpty().ifBlank { tr("徒友", "Hiker") }
-                        Row(
-                            Modifier.fillMaxWidth(.83f)
-                                .wrapContentWidth(Alignment.Start)
-                                .background(Color(0xcc18291f), CircleShape)
-                                .clickable { actions.room?.invoke(room) }
-                                .padding(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Portrait(name, author?.text("avatar_url").orEmpty(), size = 28)
-                            Text(
-                                "  $name  ",
-                                color = Color(0xff9dddc0),
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                            )
-                            Text(
-                                msg.text("body"),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+            if (!composing && viewer == null) {
+                Box(Modifier.align(Alignment.End).padding(end = 11.dp, bottom = 8.dp)) {
+                    LiveMapRecordingButton(paused, preparing, currentRoute?.title) { prepare() }
                 }
             }
-            if (!composing) {
-                Button(
-                    {
-                        if (selected == null || selected.json.optBoolean("demo"))
-                            actions.record(emptyList())
-                        else
-                            scope.launch {
-                                preparing = true
-                                try {
-                                    val metadata = store.route(selected)
-                                    check(!metadata.json.optBoolean("demo"))
-                                    actions.record(metadata.track(store.reference(metadata)))
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    context.message(tr("完整轨迹不可用", "Complete track unavailable"))
-                                } finally {
-                                    preparing = false
-                                }
-                            }
-                    },
-                    enabled = !preparing,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xff1f4933)),
-                ) {
-                    Icon(Icons.Outlined.Hiking, null)
-                    Text(
-                        if (selected == null || selected.json.optBoolean("demo"))
-                            tr("记录徒步", "Record hike")
-                        else tr("跟随线路", "Follow route")
-                    )
-                }
-                if (failed)
-                    FilledTonalButton({ refresh++ }) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTrails && !composing && viewer == null,
+                enter = slideInVertically(tween(200)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (failed) FilledTonalButton({ refresh++ }) {
                         Text(tr("线路未全部加载，轻点重试", "Retry loading routes"))
                     }
-                if (showTrails)
-                    LiveCards(
-                        place,
-                        routes,
-                        selected,
-                        store,
-                        { active = it },
-                        onRoute,
-                        { list = true },
-                    )
+                    if (routeBusy && routes.isEmpty() && place.count > 0) CircularProgressIndicator(Modifier.padding(16.dp))
+                    else LiveCards(place, routes, selected, store, {
+                        active = it
+                        visibility = LiveRouteVisibility.Shown
+                    }, onRoute, { list = true })
+                }
             }
+            val roomId = room
             when {
-                owner == null ->
-                    FilledTonalButton({ actions.profile?.invoke() }) {
-                        Text(tr("登录后参与现场聊天", "Sign in for live chat"))
+                owner == null -> FilledTonalButton({ actions.plan?.invoke("signin") ?: actions.profile?.invoke() }) {
+                    Text(tr("登录后参与现场聊天", "Sign in for live chat"))
+                }
+                roomId != null -> LiveComposer(chat, showComments,
+                    { showComments = !showComments }, { composing = it },
+                    { keyboard.clearFocus(); actions.room?.invoke(roomId) }, { reconnect++ },
+                    onPhotos = { hasPhotos = it })
+                connection != null || chat.error != null -> FilledTonalButton({ reconnect++ }) {
+                    Text(connection ?: tr("现场连接失败 · 重试", "Connection failed · Retry"))
+                }
+                else -> Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface.copy(.94f)) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(tr("连接现场…", "Connecting…"))
                     }
-                room != null ->
-                    LiveComposer(
-                        chat,
-                        showComments,
-                        { showComments = !showComments },
-                        { composing = it },
-                        { actions.room?.invoke(room) },
-                        { refresh++ },
-                    )
-                else -> FilledTonalButton({ onPlace(place) }) { Text(tr("地点详情", "Place details")) }
+                }
             }
+        }
+        if (viewer != null) Box(Modifier.align(Alignment.BottomCenter)
+            .onSizeChanged { visitorHeight = (it.height / dp).toInt() + 4 }.navigationBarsPadding()) {
+            key(viewer.text("session_id")) {
+                VisitorPanel(viewer, inspected, inspected.markers.find { it.text("id") == markerId },
+                    { markerId = null }, following, { following = !following },
+                    { person -> room?.let { actions.room?.invoke("mapprofile:$it:$person") } },
+                    { direct -> sharing = 0; dismissVisitor(); actions.room?.invoke(direct) },
+                    ::dismissVisitor)
+            }
+        }
+    }
+    if (choices.isNotEmpty()) ModalBottomSheet(onDismissRequest = { chooser = emptySet() }) {
+        LazyColumn(Modifier.navigationBarsPadding().fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp)) {
+            item {
+                Text(tr("附近共 ${choices.size} 人", "${choices.size} people nearby"),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            items(choices, key = { it.id }) { person ->
+                Row(Modifier.fillMaxWidth().clickable { inspect(person.id) }.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    cn.zhaodk.hiking.social.Portrait(person.label, person.avatar.orEmpty(), size = 40,
+                        look = remember(person.avatarLook) { person.avatarLook?.let { JSONObject(it) } })
+                    Text(person.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.ChevronRight, null, tint = muted())
+                }
+            }
+        }
+    }
+    if (layers) LiveLayers(tile, { tile = it }, chat.room != null, showPeople,
+        { showPeople = it }, showComments, { showComments = it }, showNearby, changeNearby) { layers = false }
+    if (preparationFailure) AlertDialog(
+        onDismissRequest = { preparationFailure = false },
+        title = { Text(tr("无法准备徒步记录", "Unable to prepare recording")) },
+        text = { Text(tr("无法使用这条参考线路，请检查版本、权限和本机空间。", "Check the route version, access and device storage.")) },
+        confirmButton = { TextButton({ prepare() }) { Text(tr("重试", "Retry")) } },
+        dismissButton = {
+            Row {
+                if (currentRoute != null) TextButton({ prepare(true) }) { Text(tr("自由记录", "Free hike")) }
+                TextButton({ preparationFailure = false }) { Text(tr("取消", "Cancel")) }
+            }
+        },
+    )
+    if (locationError) ModalBottomSheet(onDismissRequest = { locationError = false }) {
+        val denied = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (denied) tr("定位未开启", "Location off") else tr("暂时无法定位", "Location unavailable"),
+                fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(tr("仍可浏览线路和聊天", "You can still browse routes and chat"), color = muted())
+            Button({
+                locationError = false
+                if (denied) context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null))) else requestFix(false)
+            }, Modifier.fillMaxWidth()) { Text(if (denied) tr("打开设置", "Open settings") else tr("重新定位", "Retry location")) }
+            TextButton({ locationError = false }) { Text(tr("继续浏览", "Keep browsing")) }
         }
     }
     if (list)
@@ -568,7 +800,7 @@ internal fun LivePlace(
                         Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable {
                             active = null
                             list = false
-                            showTrails = true
+                            visibility = LiveRouteVisibility.Shown
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -580,9 +812,9 @@ internal fun LivePlace(
                     RouteRow(
                         route,
                         {
-                            active = route.id
+                            active = route.version
                             list = false
-                            showTrails = true
+                            visibility = LiveRouteVisibility.Shown
                         },
                     ) {
                         if (route.id == selected?.id)
@@ -631,43 +863,9 @@ internal fun LivePlace(
             },
             dismissButton = { TextButton({ sharePrompt = false }) { Text(tr("取消", "Cancel")) } },
         )
-    if (viewer != null)
-        AlertDialog(
-            onDismissRequest = { selectedPerson = null },
-            title = {
-                val author = viewer.optJSONObject("author")
-                val name = author?.text("name").orEmpty()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Portrait(
-                        name,
-                        author?.text("avatar_url").orEmpty(),
-                        size = 44,
-                        look = author?.optJSONObject("avatar_look"),
-                    )
-                    Text(name)
-                }
-            },
-            text = {
-                Text(
-                    listOf(tr("正在共享位置", "Sharing location"), viewer.text("label"))
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · ")
-                )
-            },
-            confirmButton = {
-                TextButton({
-                    selectedPerson = null
-                    room?.let { actions.room?.invoke(it) }
-                }) {
-                    Text(tr("现场聊天", "Chat"))
-                }
-            },
-            dismissButton = { TextButton({ selectedPerson = null }) { Text(tr("关闭", "Close")) } },
-        )
 }
+
+internal fun expandLiveCards(dx: Float, dy: Float) = -dy > 34f && -dy > kotlin.math.abs(dx) * 1.5f
 
 @Composable
 private fun LiveCards(
@@ -685,7 +883,7 @@ private fun LiveCards(
     LaunchedEffect(target) { if (pager.currentPage != target) pager.animateScrollToPage(target) }
     LaunchedEffect(pager.settledPage) {
         if (pager.settledPage != target) {
-            choose(routes.getOrNull(pager.settledPage - 1)?.id)
+            choose(routes.getOrNull(pager.settledPage - 1)?.version)
             haptic.performHapticFeedback(
                 androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
             )
@@ -693,12 +891,20 @@ private fun LiveCards(
     }
     BoxWithConstraints(
         Modifier.fillMaxWidth().heightIn(min = 116.dp).pointerInput(routes) {
-            var travel = 0f
-            detectVerticalDragGestures(
-                onDragStart = { travel = 0f },
-                onDragEnd = { if (travel < -34.dp.toPx() && routes.isNotEmpty()) expand() },
-            ) { _, dy ->
-                travel += dy
+            // Observe without consuming the horizontal pager's drag.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.singleOrNull() ?: break
+                    if (change.id != down.id) break
+                    if (!change.pressed) {
+                        val delta = change.position - down.position
+                        if (routes.isNotEmpty() && expandLiveCards(delta.x / density, delta.y / density))
+                            expand()
+                        break
+                    }
+                }
             }
         }
     ) {
@@ -715,7 +921,7 @@ private fun LiveCards(
             val route = routes.getOrNull(index)
             Surface(
                 Modifier.fillMaxWidth().heightIn(min = 108.dp).clickable {
-                    if (page != target) choose(route?.id)
+                    if (page != target) choose(route?.version)
                     else if (route != null) open(route) else if (routes.isNotEmpty()) expand()
                 },
                 shadowElevation = 3.dp,
@@ -883,74 +1089,200 @@ private fun LiveCards(
 }
 
 @Composable
-private fun LiveComposer(
+internal fun LiveComposer(
     chat: QuickChat,
     enabled: Boolean,
     toggle: () -> Unit,
     focus: (Boolean) -> Unit,
     full: () -> Unit,
     retry: () -> Unit,
+    mention: String? = null,
+    onMentionConsumed: () -> Unit = {},
+    recording: Boolean = false,
+    onPhotos: (Boolean) -> Unit = {},
 ) {
-    var draft by remember(chat) { mutableStateOf("") }
+    val context = LocalContext.current
+    val owner = Api.userId.orEmpty()
+    val id = chat.roomId.orEmpty()
+    val key = "$owner/$id"
+    val prefs = remember { context.getSharedPreferences("chat-drafts-" + Api.baseUrl.hashCode(), 0) }
+    var draft by remember(key) { mutableStateOf(prefs.getString(key, "").orEmpty()) }
+    var images by remember(key) { mutableStateOf<List<Uri>>(emptyList()) }
+    var editing by remember(key) { mutableStateOf(false) }
+    var attach by remember(key) { mutableStateOf(false) }
+    var review by remember(key) { mutableIntStateOf(-1) }
+    var high by remember(key) { mutableStateOf(false) }
+    var preparing by remember(key) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val requester = remember { FocusRequester() }
     val manager = LocalFocusManager.current
-    val canText = "text" in chat.room?.options("capabilities").orEmpty()
+    val current = chat.room
+    val caps = current?.options("capabilities").orEmpty()
+    val canText = chat.online && "text" in caps && "send" in caps
+    val canPhoto = canText && "image" in caps
+    var limit by remember(key) { mutableIntStateOf(1) }
+    // The system picker backgrounds the foreground-only room connection.
+    LaunchedEffect(current) {
+        if (current != null) limit = (current.optJSONObject("limits")?.optInt("photos_per_send", 1) ?: 1).coerceIn(1, 9)
+    }
+    val busy = preparing || chat.sending
+    fun change(value: String) {
+        draft = value.take(500)
+        prefs.edit().putString(key, draft).apply()
+    }
+    fun clean(uri: Uri) {
+        if (isChatCamera(uri, context.packageName))
+            java.io.File(context.cacheDir, "exports/chat/${uri.lastPathSegment}").delete()
+    }
+    fun remove(uri: Uri) {
+        images = images - uri
+        clean(uri)
+        if (images.isEmpty()) { review = -1; high = false }
+    }
+    fun select(added: List<Uri>) {
+        if (added.isEmpty() || owner != Api.userId) return
+        val selected = (images + added).distinct()
+        images = selected.take(limit)
+        selected.drop(limit).forEach(::clean)
+        if (selected.size > limit) context.message(tr("每次最多选择 $limit 张照片", "Choose up to $limit photos"))
+        review = images.lastIndex
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents(), ::select)
+    val camera = rememberChatCamera(owner, id, { select(listOf(it)) }, context::message)
+    val latest by rememberUpdatedState(images)
+    DisposableEffect(key) { onDispose { latest.forEach(::clean) } }
+    LaunchedEffect(images.isNotEmpty()) { onPhotos(images.isNotEmpty()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { draft = prefs.getString(key, "").orEmpty() }
+    LaunchedEffect(mention, recording, canText) {
+        if (!canText) return@LaunchedEffect
+        if (!mention.isNullOrBlank()) {
+            change(draft + "@" + mention.removePrefix("@") + " ")
+            onMentionConsumed()
+        }
+        if (recording || !mention.isNullOrBlank()) requester.requestFocus()
+    }
     fun send() {
+        if (!canText || busy || current == null) return
         val submitted = draft
-        chat.send(submitted) {
-            if (draft == submitted) draft = ""
-            manager.clearFocus()
+        if (images.isEmpty()) {
+            chat.send(submitted) {
+                if (draft == submitted) change("")
+                manager.clearFocus()
+            }
+        } else if (canPhoto) {
+            preparing = true
+            val photos = images
+            scope.launch {
+                try {
+                    ChatOutbox(context, owner, id).enqueue(current, submitted, null, photos, high)
+                    if (draft == submitted) change("")
+                    photos.forEach(::remove)
+                    manager.clearFocus()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { context.message(e.message ?: tr("图片发送失败", "Couldn't send photo")) }
+                finally { preparing = false }
+            }
         }
     }
+    if (review >= 0 && images.isNotEmpty()) PhotoReview(
+        images, review, draft, high, ::change, { high = it }, ::remove, { review = -1 },
+        { review = -1; send() },
+    )
     if (chat.error != null) FilledTonalButton(retry) { Text(tr("连接中断 · 重试", "Reconnect")) }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(Modifier.weight(1f), shape = CircleShape) {
-            BasicTextField(
-                draft,
-                { draft = it.take(500) },
-                Modifier.fillMaxWidth().padding(16.dp, 13.dp).onFocusChanged {
-                    focus(it.isFocused)
-                },
-                enabled = canText && !chat.sending,
-                singleLine = true,
-                textStyle =
-                    LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { send() }),
-                decorationBox = { input ->
-                    Box {
-                        if (draft.isEmpty())
-                            Text(
-                                when {
-                                    chat.room == null -> tr("连接现场…", "Connecting…")
-                                    !canText -> tr("当前会话只读", "Read only")
-                                    else -> tr("说点什么…", "Say something…")
-                                },
-                                color = muted(),
-                                maxLines = 1,
-                            )
-                        input()
-                    }
-                },
-            )
-        }
-        if (draft.isNotBlank()) RoundAction(Icons.Outlined.Send, tr("发送", "Send"), ::send, 46)
-        else
-            Surface(
-                shape = CircleShape,
-                color = if (enabled) Color(0xffbae6b0) else MaterialTheme.colorScheme.surface,
-            ) {
-                IconButton(toggle) {
-                    Text(
-                        tr("弹", "Aa"),
-                        fontWeight = FontWeight.Bold,
-                        color = if (enabled) Color(0xff0e4930) else muted(),
-                    )
+    if (images.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(images) { index, uri ->
+            Box {
+                AsyncImage(uri, tr("图片", "Photo"),
+                    Modifier.size(66.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = !busy) { review = index },
+                    contentScale = ContentScale.Crop)
+                IconButton({ remove(uri) }, Modifier.align(Alignment.TopEnd).size(24.dp)
+                    .background(Color.Black.copy(.65f), CircleShape), enabled = !busy) {
+                    Icon(Icons.Outlined.Close, tr("移除", "Remove"), Modifier.size(14.dp), tint = Color.White)
                 }
             }
-        RoundAction(Icons.Outlined.ChatBubbleOutline, tr("现场聊天", "Chat"), full, 46)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        if (canPhoto && (editing || images.isNotEmpty())) {
+            RoundAction(Icons.Outlined.Add,
+                tr("选照片或拍照", "Select or take photo"), { if (!busy) attach = true }, 46)
+        }
+        if (attach) {
+            DropdownMenu(attach, { attach = false }) {
+                DropdownMenuItem({ Text(tr("从相册选择", "Choose photos")) }, {
+                    attach = false
+                    if (images.size < limit) picker.launch("image/*") else review = 0
+                }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
+                DropdownMenuItem({ Text(tr("拍照", "Camera")) }, {
+                    attach = false
+                    if (images.size < limit) camera() else review = 0
+                }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
+            }
+        }
+        Surface(Modifier.weight(1f), shape = RoundedCornerShape(23.dp),
+            color = MaterialTheme.colorScheme.surface.copy(.93f),
+            border = BorderStroke(.7.dp, MaterialTheme.colorScheme.onSurface.copy(.09f))) {
+            Row(Modifier.padding(start = 16.dp, end = 6.dp).heightIn(min = 46.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                BasicTextField(
+                    draft, ::change,
+                    Modifier.weight(1f).testTag("chat.composer").focusRequester(requester)
+                        .onFocusChanged { editing = it.isFocused; focus(it.isFocused) }
+                        .padding(vertical = 10.dp),
+                    enabled = canText, readOnly = busy, maxLines = 3,
+                    textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface),
+                    decorationBox = { input ->
+                        Box {
+                            if (draft.isEmpty()) {
+                                val title = current?.text("title").orEmpty()
+                                Text(when {
+                                    current == null -> tr("连接现场…", "Connecting…")
+                                    !chat.online -> tr("连接后可发送消息", "Reconnect to send")
+                                    !canText -> tr("当前会话只读", "Read only")
+                                    title.isNotEmpty() -> tr("发到$title…", "Send to $title…")
+                                    else -> tr("说点什么…", "Say something…")
+                                }, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            input()
+                        }
+                    },
+                )
+                if (editing) IconButton({ manager.clearFocus() }, Modifier.size(44.dp)) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, tr("收起键盘", "Hide keyboard"), tint = pine())
+                } else if (canPhoto && images.isEmpty()) IconButton({ attach = true }, Modifier.size(44.dp)) {
+                    Icon(Icons.Outlined.Photo, tr("添加图片", "Add photo"), tint = pine())
+                }
+            }
+        }
+        if (editing || recording || images.isNotEmpty()) {
+            FilledIconButton(::send, Modifier.size(46.dp).testTag("chat.send"),
+                enabled = !busy && canText && (draft.isNotBlank() || (images.isNotEmpty() && canPhoto))) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Outlined.ArrowUpward, tr("发送", "Send"))
+            }
+        } else {
+            Surface(shape = CircleShape, color = if (enabled) Color(0xffc5decf) else MaterialTheme.colorScheme.surface) {
+                IconButton(toggle, Modifier.size(46.dp).testTag("chat.toggleComments").semantics {
+                    contentDescription = if (enabled) tr("隐藏弹幕", "Hide comments") else tr("显示弹幕", "Show comments")
+                }) {
+                    Text(tr("弹", "Aa"), fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                        color = if (enabled) Color(0xff045e2e) else muted())
+                }
+            }
+            Box(Modifier.testTag("chat.toggleMap")) {
+                RoundAction(Icons.Outlined.ChatBubbleOutline, tr("打开群聊", "Open group chat"), full, 46)
+                val unread = chat.unreadCount
+                if (unread > 0) Box(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp)
+                    .background(Color(0xffff3b30), CircleShape).border(1.dp, Color.White.copy(.9f), CircleShape)
+                    .defaultMinSize(20.dp, 20.dp).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+                    Text(if (unread > 99) "99+" else "$unread", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

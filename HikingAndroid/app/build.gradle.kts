@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,10 +13,26 @@ require(
         googleClient.matches(Regex("""[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com"""))
 )
 
+// Install the local MySQL build alongside the disposable demo without
+// stopping a foreground recording or reusing its login.
+val localDatabase = providers.gradleProperty("hikingLocalDatabase").orNull == "true"
+// AMap keys are restricted to a package + signing certificate. Keep the two debug
+// installs and the production package separate. Never print keys in Gradle output.
+val mapSettings = Properties().apply {
+    val file = File(System.getProperty("user.home"), ".config/hiking/maps.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+fun mapKey(name: String): String {
+    val key = mapSettings.getProperty(name, "").trim()
+    require(key.isEmpty() || key.matches(Regex("[A-Za-z0-9_-]{16,128}"))) { "Invalid key format for $name" }
+    return key
+}
+// Same development mount as SupportAppEnvironment.debug on iOS.
+val debugOrigin = "https://diary-dev.dreamwhale.top/hiking"
 val devOrigin =
     providers
         .gradleProperty("hikingDebugUrl")
-        .orElse("http://127.0.0.1:18290")
+        .orElse(if (localDatabase) "http://127.0.0.1:18286" else debugOrigin)
         .get()
         .trimEnd('/')
 
@@ -43,6 +61,8 @@ android {
         firebaseFields.forEach { (field,value) -> buildConfigField("String",field,"\"$value\"") }
         buildConfigField("String","PUSH_ENVIRONMENT","\"$pushEnvironment\"")
         applicationId = "cn.zhaodk.DreamHua"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+        manifestPlaceholders["amapApiKey"] = mapKey("AMAP_ANDROID_RELEASE_KEY")
         buildConfigField("String", "ACCOUNT_BUNDLE", "\"cn.zhaodk.DreamHua\"")
         minSdk = 26
         targetSdk = 36
@@ -57,10 +77,16 @@ android {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
+            manifestPlaceholders["amapApiKey"] = mapKey("AMAP_ANDROID_PREVIEW_KEY")
         }
         debug {
             buildConfigField("String","PUSH_ENVIRONMENT","\"sandbox\"")
-            applicationIdSuffix = ".dev"
+            manifestPlaceholders["amapApiKey"] = mapKey(if (localDatabase) "AMAP_ANDROID_KEY" else "AMAP_ANDROID_DEV_KEY")
+            applicationIdSuffix = if (localDatabase) ".local" else ".dev"
+            if (localDatabase) {
+                manifestPlaceholders["appLabel"] =
+                    if (devOrigin == debugOrigin) "在路上 · 开发" else "在路上 · 本地"
+            }
             buildConfigField("String", "API_ROOT", "\"$devOrigin/api/v1/\"")
         }
     }
@@ -99,6 +125,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("com.amap.api:3dmap-location-search:11.3.300_loc11.3.300_sea9.8.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")

@@ -1,0 +1,10 @@
+{
+  "name": "entry",
+  "version": "1.6.3",
+  "description": "在路上",
+  "dependencies": {
+    "@amap/amap_lbs_map3d": "11.2.101",
+    "libhiker.so": "file:./src/main/cpp/types/libhiker",
+    "@amap/amap_lbs_common": "11.2.101"
+  }
+}

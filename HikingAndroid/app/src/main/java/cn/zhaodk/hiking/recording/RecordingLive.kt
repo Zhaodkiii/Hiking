@@ -13,12 +13,13 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import cn.zhaodk.hiking.core.*
 import cn.zhaodk.hiking.explore.MapPin
@@ -31,19 +32,29 @@ internal data class RecordRoom(
     val name: String,
     val plan: String? = null,
     val distance: Double? = null,
+    val destination: String? = null,
+    val myId: String? = null,
 )
 
 internal fun recordingTeams(data: List<JSONObject>) =
     data.mapNotNull { row ->
+        // Visibility controls discovery by strangers, not a member's own active team.
+        val member = row.str("lifecycle") == "active" && validId(row.str("my_id"))
         if (
             row.str("lifecycle") == "ended" ||
                 row.str("room_id").isBlank() ||
                 row.str("plan_id").isBlank() ||
-                !row.optBoolean("map_enabled", true) ||
-                !row.optBoolean("map_visible", true)
+                (!member && (!row.optBoolean("map_enabled", true) ||
+                    !row.optBoolean("map_visible", true)))
         )
             return@mapNotNull null
-        RecordRoom(row.str("room_id"), row.str("title"), row.str("plan_id"))
+        RecordRoom(
+            row.str("room_id"),
+            row.str("title"),
+            row.str("plan_id"),
+            destination = row.str("destination_id").takeIf(::validId),
+            myId = row.str("my_id").takeIf(::validId),
+        )
     }
 
 internal fun recordingComments(rows: List<JSONObject>, id: String, limit: Int): List<JSONObject> =
@@ -72,16 +83,31 @@ internal fun visibleTeammates(rows: List<JSONObject>, now: Long) =
             "live:" + row.str("session_id"),
             lat to lon,
             row.optJSONObject("author")?.str("name").orEmpty(),
+            avatar = row.optJSONObject("author")?.str("avatar_url"),
         )
     }
 
 @Stable
 internal class RecordLive {
+    var showNearby by mutableStateOf(true)
     var places by mutableStateOf(false)
     var teams by mutableStateOf(false)
     var editor by mutableStateOf(false)
     var expanded by mutableStateOf(true)
+    val hidden = mutableSetOf<String>()
     var comments by mutableStateOf(true)
+        private set
+    var pendingPlan by mutableStateOf<String?>(null)
+        private set
+    var pendingComments = true
+        private set
+
+    fun restorePending(plan: String, visible: Boolean) {
+        pendingPlan = plan.takeIf(::validId)
+        pendingComments = visible
+    }
+    val canDiscover get() = !manual && !editor && !places && !teams && sharing == 0
+    val disabled get() = manual && current == null && pendingPlan == null
     var current by mutableStateOf<RecordRoom?>(null)
     var manual by mutableStateOf(false)
     var directory by mutableStateOf<List<RecordRoom>>(emptyList())
@@ -92,13 +118,61 @@ internal class RecordLive {
     var status by mutableStateOf("")
     var avatar by mutableStateOf(false)
 
-    fun select(next: RecordRoom?) {
+    fun setCommentsVisible(visible: Boolean) {
+        current?.id?.let { if (visible) hidden.remove(it) else hidden.add(it) }
+        comments = visible
+        if (visible) expanded = true
+    }
+
+    // Called only when a start request has actually produced a new running activity.
+    // A channel carries intent, never a location session, a draft, or a sharing permission.
+    fun bind(entry: MapRecordingEntry?, hike: Hike) {
+        if (entry == null || entry.owner.isBlank() || entry.owner != hike.owner ||
+            hike.pauseReason != null || hike.complete || !canDiscover || current != null ||
+            entry.planId != hike.planId
+        ) return
+        val plan = entry.planId
+        if (plan != null) {
+            if (!validId(plan)) return
+            manual = true
+            pendingPlan = plan
+            pendingComments = entry.comments
+        } else if (validId(entry.roomId)) {
+            select(RecordRoom(entry.roomId, entry.roomName, destination = entry.destinationId))
+            setCommentsVisible(entry.comments)
+        }
+    }
+
+    fun resolveTeams(teams: List<RecordRoom>, planId: String?) {
+        directory = teams
+        val pending = pendingPlan
+        if (pending != null) {
+            val match = teams.firstOrNull { it.plan == pending }
+            select(match)
+            if (match != null) setCommentsVisible(pendingComments)
+            else notice = tr("队伍已不可用，记录继续", "Team unavailable. Still recording.")
+            return
+        }
+        if (current?.plan != null) {
+            val match = teams.firstOrNull { it.id == current?.id && it.plan == current?.plan }
+            if (match == null) select(null) else current = match
+        }
+        if (canDiscover && current == null) {
+            val preferred = teams.firstOrNull { it.plan == planId } ?: teams.firstOrNull()
+            if (preferred != null) select(preferred, automatic = true)
+        }
+    }
+
+    fun select(next: RecordRoom?, automatic: Boolean = false) {
         if (next?.id != current?.id) {
             sharing = 0
+            avatar = false
             status = ""
         }
-        manual = true
+        manual = !automatic
+        pendingPlan = null
         current = next
+        comments = next == null || next.id !in hidden
         editor = false
         teams = false
         places = false
@@ -113,7 +187,8 @@ internal class RecordLive {
  * restore.
  */
 @Composable
-internal fun rememberRecordingChannel(hikeId: String?): RecordLive {
+internal fun rememberRecordingChannel(hike: Hike?, entry: MapRecordingEntry?): RecordLive {
+    val hikeId = hike?.id
     val saver =
         remember(hikeId) {
             listSaver<RecordLive, String>(
@@ -126,23 +201,36 @@ internal fun rememberRecordingChannel(hikeId: String?): RecordLive {
                         it.current?.id.orEmpty(),
                         it.current?.name.orEmpty(),
                         it.current?.plan.orEmpty(),
+                        it.current?.destination.orEmpty(),
+                        it.hidden.joinToString(","),
+                        it.pendingPlan.orEmpty(),
+                        it.pendingComments.toString(),
+                        it.showNearby.toString(),
                     )
                 },
                 restore = { saved ->
-                    if (saved.size != 7 || saved.first() != hikeId) null
+                    if (saved.size != 12 || saved.first() != hikeId) null
                     else
                         RecordLive().apply {
                             manual = saved[1].toBoolean()
-                            comments = saved[2].toBoolean()
-                            expanded = saved[3].toBoolean()
+                            hidden.addAll(saved[8].split(",").filter(::validId))
+                            restorePending(saved[9], saved[10].toBoolean())
+                            showNearby = saved[11].toBoolean()
                             current =
                                 if (saved[4].isEmpty()) null
-                                else RecordRoom(saved[4], saved[5], saved[6].ifEmpty { null })
+                                else RecordRoom(
+                                    saved[4], saved[5], saved[6].ifEmpty { null },
+                                    destination = saved[7].ifEmpty { null },
+                                )
+                            setCommentsVisible(saved[2].toBoolean())
+                            expanded = saved[3].toBoolean()
                         }
                 },
             )
         }
-    return rememberSaveable(hikeId, saver = saver) { RecordLive() }
+    return rememberSaveable(hikeId, saver = saver) {
+        RecordLive().apply { if (hike != null) bind(entry, hike) }
+    }
 }
 
 @Composable
@@ -155,25 +243,42 @@ internal fun RecordingChannels(
     onTeam: () -> Unit,
     onRoom: (String) -> Unit,
     onChat: () -> Unit,
+    nearbyStatus: String,
     focus: (MapPin) -> Unit,
 ) {
     val authorized = hike.owner.isNotBlank() && !Api.guest && hike.owner == Api.userId
     val room = live.current
     val plan = room?.plan
     val data = quick.room
+    LaunchedEffect(data, room) {
+        if (data == null || room == null) return@LaunchedEffect
+        // Never redirect a stale location or message into a different destination or plan.
+        val valid = data.str("room_id") == room.id && if (plan != null) {
+            data.str("type") == "team" && data.optJSONObject("team")?.str("plan_id") == plan
+        } else {
+            data.str("type") == "destination" &&
+                (room.destination == null || room.destination == data.str("destination_id"))
+        }
+        if (!valid) {
+            live.select(null)
+            live.notice = tr("现场连接已中断，重新进入", "Connection lost. Reopen live map.")
+        } else {
+            if (plan != null && authorized && !data.optBoolean("team_ended")) {
+                teamAttendance.enter(hike, plan)
+            }
+            if (data.str("title").isNotBlank() && room.name != data.str("title")) {
+                live.current = room.copy(name = data.str("title"))
+            }
+        }
+    }
     LaunchedEffect(hike.id, authorized, live.teams) {
         if (!authorized) return@LaunchedEffect
         withContext(AccountScope(hike.owner)) {
             while (isActive) {
                 try {
                     val teams = recordingTeams(Api.get(CHAT + "plan-live/").rows())
-                    live.directory = teams
-                    if (!live.manual && live.current == null && !live.editor)
-                        live.current =
-                            teams.firstOrNull { it.plan == hike.planId } ?: teams.firstOrNull()
-                    if (live.current?.plan != null && teams.none { it.id == live.current?.id })
-                        live.select(null)
                     live.notice = ""
+                    live.resolveTeams(teams, hike.planId)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -191,7 +296,17 @@ internal fun RecordingChannels(
     val team = data?.optJSONObject("team")
     var ask by remember(room?.id) { mutableIntStateOf(0) }
     var avatar by remember(room?.id) { mutableStateOf(false) }
-    LaunchedEffect(live.sharing, canShare, room?.id) {
+    val revision = Triple(data?.optInt("visibility_revision"), data?.optInt("revision"),
+        team?.optInt("member_revision"))
+    val boundaryRevision = data?.optInt("boundary_revision")
+    DisposableEffect(room?.id, revision, boundaryRevision) {
+        onDispose {
+            live.sharing = 0
+            live.avatar = false
+            live.pins = emptyList()
+        }
+    }
+    LaunchedEffect(live.sharing, canShare, room?.id, revision, boundaryRevision) {
         val minutes = live.sharing
         if (
             minutes <= 0 ||
@@ -205,7 +320,20 @@ internal fun RecordingChannels(
         try {
             withContext(AccountScope(hike.owner)) {
                 if (plan != null && team != null)
-                    share(context.applicationContext, team, minutes) { live.status = it }
+                    share(
+                        context.applicationContext, team, minutes,
+                        route = {
+                            Recorder.state.value.hike?.takeIf {
+                                it.id == hike.id && it.referenceVersionId == team.str("route_version_id")
+                            }?.reference?.lines().orEmpty()
+                        },
+                        authorized = {
+                            val activity = Recorder.state.value.hike
+                            activity?.id == hike.id && activity.pauseReason == null &&
+                                live.sharing == minutes && live.current?.id == room.id &&
+                                Api.userId == hike.owner
+                        },
+                    ) { live.status = it }
                 else
                     placeSharing(context.applicationContext, data, minutes, live.avatar) {
                         live.status = it
@@ -265,12 +393,16 @@ internal fun RecordingChannels(
             },
             dismissButton = { TextButton(onClick = { ask = 0 }) { Text(tr("取消", "Cancel")) } },
         )
+    val teamPositions = monitorTeam(
+        hike.owner, room?.id.orEmpty(), plan.orEmpty(), team?.optInt("member_revision", -1) ?: -1,
+        enabled = plan != null && showPositions, retry = 0,
+    )
     var positions by
-        remember(room?.id, showPositions) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    LaunchedEffect(room?.id, showPositions) {
-        if (!showPositions || room == null) return@LaunchedEffect
+        remember(room?.id, showPositions, revision, boundaryRevision) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    LaunchedEffect(room?.id, showPositions, revision, boundaryRevision) {
+        if (!showPositions || room == null || plan != null) return@LaunchedEffect
         withContext(AccountScope(hike.owner)) {
-            val events = PositionAccumulator(room.id, plan != null)
+            val events = PositionAccumulator(room.id, false)
             val socket = launch {
                 observe(room.id, positionsOnly = true) { event ->
                     events.frame(event)?.let { positions = it }
@@ -284,12 +416,7 @@ internal fun RecordingChannels(
             try {
                 while (isActive && !events.revoked) {
                     try {
-                        val page =
-                            Api.get(
-                                CHAT +
-                                    if (plan != null) "teams/$plan/positions/"
-                                    else "rooms/${room.id}/avatar-shares/"
-                            )
+                        val page = Api.get(CHAT + "rooms/${room.id}/avatar-shares/")
                         events.snapshot(page)?.let { positions = it }
                         live.delayed = false
                     } catch (e: CancellationException) {
@@ -309,7 +436,25 @@ internal fun RecordingChannels(
             }
         }
     }
-    LaunchedEffect(positions, now, room?.id) { live.pins = visibleTeammates(positions, now) }
+    LaunchedEffect(teamPositions.revoked, teamPositions.delayed, room?.id) {
+        if (plan == null) return@LaunchedEffect
+        if (teamPositions.revoked) live.select(null)
+        else live.delayed = teamPositions.delayed
+    }
+    LaunchedEffect(teamPositions.rows, positions, now, room) {
+        if (plan == null) {
+            live.pins = visibleTeammates(positions, now)
+        } else {
+            val members = team?.rows("members").orEmpty().map { it.str("id") }.toSet()
+            val teamNow = java.time.Instant.ofEpochMilli(now + teamPositions.offset)
+            live.pins = teamPositions.rows.mapNotNull { row ->
+                val point = teamPosition(row, teamNow, fix) ?: return@mapNotNull null
+                val author = point.author.str("id")
+                if (author !in members || author == room.myId) return@mapNotNull null
+                point.pin.copy(id = "live:" + point.pin.id)
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             live.pins = emptyList()
@@ -369,7 +514,7 @@ internal fun RecordingChannels(
                     tr("显示弹幕", "Show comments"),
                     checked = live.comments,
                 ) {
-                    live.comments = !live.comments
+                    live.setCommentsVisible(!live.comments)
                 }
                 RecRow(Icons.Default.Close, tr("关闭互动", "Turn off interactions"), color = RedStop) {
                     live.select(null)
@@ -379,6 +524,10 @@ internal fun RecordingChannels(
                 RecRow(Icons.Outlined.Groups, tr("我的队伍与计划", "Teams and plans")) {
                     close()
                     onTeam()
+                }
+                if (!live.disabled) {
+                    RecSwitch(tr("显示附近队伍", "Show nearby teams"), live.showNearby) { live.showNearby = it }
+                    if (live.showNearby) Text(nearbyStatus, color = Muted, fontSize = 13.sp)
                 }
                 if (live.notice.isNotEmpty()) Text(live.notice, color = Muted)
                 if (showPositions && plan != null) {
@@ -497,73 +646,79 @@ internal fun RecordingChannels(
 }
 
 @Composable
-internal fun LiveComments(live: RecordLive, chat: QuickChat, limit: Int, onOpen: (String) -> Unit) {
-    val room = live.current ?: return
-    if (!live.comments || limit <= 0) return
-    val messages = recordingComments(chat.messages, room.id, limit)
-    if (messages.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (!live.editor)
-            Row(
-                Modifier.clip(CircleShape)
-                    .background(Frost)
-                    .clickable { live.expanded = !live.expanded }
-                    .height(31.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    tr("弹幕", "Comments"),
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = Ink,
-                )
-                Icon(
-                    if (live.expanded) Icons.Default.KeyboardArrowUp
-                    else Icons.Default.KeyboardArrowDown,
-                    null,
-                    Modifier.size(18.dp),
-                    tint = Ink,
-                )
-            }
-        if (live.expanded || live.editor)
-            messages.forEach { message ->
-                val author =
-                    if (message.optBoolean("mine")) tr("我", "Me")
-                    else
-                        message.optJSONObject("author")?.str("name").orEmpty().ifBlank {
-                            tr("徒友", "Hiker")
-                        }
-                Row(
-                    Modifier.clip(CircleShape)
-                        .background(Color.Black.copy(.73f))
-                        .clickable { onOpen(room.id) }
-                        .heightIn(min = 29.dp)
-                        .padding(start = 7.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(20.dp).background(Pine, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(author.take(1), fontSize = 11.sp, color = Color.White)
-                    }
-                    Text(
-                        author.take(7) + "：",
-                        fontSize = 14.sp,
-                        color = Color(0xff99f6cf),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        message.str("body"),
-                        maxLines = 1,
-                        fontSize = 14.sp,
-                        overflow = TextOverflow.Ellipsis,
-                        color = Color.White,
-                    )
+internal fun RecordingChannelButton(live: RecordLive, team: Boolean) {
+    val current = live.current
+    val selected = current != null && (current.plan != null) == team
+    val label = if (team) tr("队伍", "Team") else tr("地点", "Location")
+    val active = Pine
+    Box {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(Frost.copy(.89f))
+                .border(.5.dp, Color.Black.copy(.13f), CircleShape)
+                .testTag(if (team) "recording.channel.teamMenu" else "recording.channel.placeMenu")
+                .semantics {
+                    contentDescription = label
+                    if (selected) stateDescription = current?.name.orEmpty()
+                }
+                .clickable {
+                    live.editor = false
+                    if (team) live.teams = true else live.places = true
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (team) {
+                Icon(if (selected) Icons.Default.People else Icons.Outlined.People,
+                    null, Modifier.size(26.dp), tint = active)
+            } else {
+                Canvas(Modifier.size(20.dp)) {
+                    if (selected) drawCircle(active)
+                    else drawCircle(active, size.width / 2 - .9.dp.toPx(), style = Stroke(1.8.dp.toPx()))
+                    val tint = if (selected) Color.White else active
+                    val head = Offset(center.x, center.y - 3.dp.toPx())
+                    drawCircle(tint, 2.6.dp.toPx(), head)
+                    drawLine(tint, head, Offset(center.x, center.y + 5.dp.toPx()), 1.6.dp.toPx())
                 }
             }
+        }
+        if (selected && live.sharing > 0)
+            Icon(Icons.Default.NearMe, tr("位置共享已开", "Sharing location"),
+                Modifier.align(Alignment.BottomEnd).size(18.dp).background(active, CircleShape).padding(3.dp),
+                tint = Color.White)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun RecordingChatShortcut(
+    live: RecordLive,
+    chat: QuickChat,
+    onRoom: (String) -> Unit,
+) {
+    val room = live.current ?: return
+    var menu by remember(room.id) { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(44.dp).testTag("recording.chat").clip(CircleShape).background(Frost.copy(.88f))
+                .border(.5.dp, Color.Black.copy(.1f), CircleShape)
+                .combinedClickable(onLongClick = { menu = true }) { live.editor = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.ChatBubbleOutline, tr("发到", "Send to ") + room.name, Modifier.size(22.dp))
+            if (chat.unreadCount > 0)
+                Spacer(Modifier.align(Alignment.TopEnd).padding(6.dp).size(9.dp).background(RedStop, CircleShape))
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(tr("完整群聊", "Open group chat")) },
+                onClick = { menu = false; onRoom(room.id) },
+                leadingIcon = { Icon(Icons.Outlined.Forum, null) },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("显示弹幕", "Show comments")) },
+                onClick = { live.setCommentsVisible(!live.comments); menu = false },
+                leadingIcon = { if (live.comments) Icon(Icons.Default.Check, null) },
+            )
+        }
     }
 }
 
@@ -572,81 +727,24 @@ internal fun RecordingChatInput(
     live: RecordLive,
     chat: QuickChat,
     onRoom: (String) -> Unit,
-    modifier: Modifier,
+    retry: () -> Unit,
 ) {
     val room = live.current ?: return
-    val focus = remember { FocusRequester() }
-    var text by remember(room.id) { mutableStateOf("") }
-    BackHandler { live.editor = false }
-    LaunchedEffect(room.id) { focus.requestFocus() }
-    Column(
-        modifier.imePadding().navigationBarsPadding().padding(horizontal = 15.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        chat.error?.let {
-            Text(
-                it,
-                Modifier.background(Frost, RoundedCornerShape(18.dp)).padding(9.dp),
-                color = RedStop,
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().background(Frost, CircleShape).padding(start = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                tr("发到", "Send to ") + room.name,
-                Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold,
-            )
-            IconButton({ live.comments = !live.comments }) {
-                Text(tr("弹", "Live"), color = if (live.comments) Pine else Muted)
-            }
-            IconButton({
-                live.editor = false
-                onRoom(room.id)
-            }) {
-                Icon(Icons.Outlined.Forum, tr("完整群聊", "Open group chat"))
-            }
-            IconButton({ live.editor = false }) {
-                Icon(Icons.Default.Close, tr("关闭输入", "Close input"))
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            RecTool(Icons.Default.Add, tr("更多消息类型", "More message types")) {
-                live.editor = false
-                onRoom(room.id)
-            }
-            OutlinedTextField(
-                text,
-                { text = it.take(500) },
-                Modifier.weight(1f)
-                    .focusRequester(focus)
-                    .background(Frost, RoundedCornerShape(24.dp)),
-                placeholder = { Text(tr("发到", "Send to ") + room.name, maxLines = 1) },
-                shape = RoundedCornerShape(24.dp),
-                maxLines = 4,
-                readOnly = chat.sending,
-            )
-            val enabled = !chat.sending && text.isNotBlank() && chat.room != null
-            RecTool(
-                Icons.Default.ArrowUpward,
-                tr("发送", "Send"),
-                Color.White,
-                if (enabled) Pine else Muted,
-            ) {
-                if (enabled)
-                    chat.send(text) {
-                        text = ""
-                        live.expanded = true
-                    }
-            }
-        }
-    }
+    var hadFocus by remember(room.id) { mutableStateOf(false) }
+    BackHandler(live.editor) { live.editor = false }
+    cn.zhaodk.hiking.explore.LiveComposer(
+        chat = chat,
+        enabled = live.comments,
+        toggle = { live.setCommentsVisible(!live.comments) },
+        focus = { focused ->
+            if (focused) hadFocus = true
+            else if (hadFocus) live.editor = false
+        },
+        full = {
+            live.editor = false
+            onRoom(room.id)
+        },
+        retry = retry,
+        recording = true,
+    )
 }

@@ -15,7 +15,7 @@ import cn.zhaodk.hiking.core.tr
 import coil.compose.AsyncImage
 import java.io.File
 import kotlin.math.*
-import org.osmdroid.util.GeoPoint
+import cn.zhaodk.hiking.explore.displayPoint
 import org.osmdroid.views.MapView
 
 internal data class ReplayRect(val x: Double, val y: Double, val width: Double, val height: Double)
@@ -86,7 +86,7 @@ internal fun ReplayPhoto(
             val projection = host.projection
             fun project(fraction: Double): Pair<Double, Double> {
                 val (lat, lon) = path.pose(fraction).point
-                val px = projection.toPixels(GeoPoint(lat, lon), null)
+                val px = projection.toPixels(host.displayPoint(lat, lon), null)
                 return px.x / density to px.y / density
             }
             val center = project(progress)

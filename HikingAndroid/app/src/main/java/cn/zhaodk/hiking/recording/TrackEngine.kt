@@ -398,6 +398,8 @@ internal class Deviation(private val reference: List<TrackPoint>) {
     private var latest: Long? = null
     private var first = 0L
     private var observations = 0
+    var offCourseTarget: Pair<Double, Double>? = null
+        private set
     var status = ""
         private set
 
@@ -413,6 +415,7 @@ internal class Deviation(private val reference: List<TrackPoint>) {
             outside = false
         }
         latest = fix.time
+        offCourseTarget = null
         if (!fix.valid || fix.accuracy !in 0.0..30.0) {
             observations = 0
             status = "定位信号弱"
@@ -426,6 +429,8 @@ internal class Deviation(private val reference: List<TrackPoint>) {
                 else -> d
             }
         var nearest = Double.POSITIVE_INFINITY
+        var targetLat = 0.0
+        var targetLon = 0.0
         for (i in 1 until reference.size) {
             val p = reference[i - 1]
             val q = reference[i]
@@ -437,7 +442,11 @@ internal class Deviation(private val reference: List<TrackPoint>) {
             val length = dx * dx + dy * dy
             val t = if (length == 0.0) 0.0 else ((a * dx + b * dy) / length).coerceIn(0.0, 1.0)
             val d = (a - dx * t).pow(2) + (b - dy * t).pow(2)
-            nearest = min(nearest, d)
+            if (d < nearest) {
+                nearest = d
+                targetLat = p.fix.lat + dy * t
+                targetLon = wrap(p.fix.lon + wrap(q.fix.lon - p.fix.lon) * t)
+            }
         }
         if (!nearest.isFinite()) return
         val meters = sqrt(nearest) * RADIUS * DEG
@@ -456,6 +465,7 @@ internal class Deviation(private val reference: List<TrackPoint>) {
                 observations = 0
             }
         } else observations = 0
+        if (outside) offCourseTarget = targetLat to targetLon
         status = if (outside) "已偏离线路 ${(meters/5).roundToInt()*5} 米" else "在线路上"
     }
 }

@@ -550,3 +550,72 @@ internal fun PreviewCard(
         }
     }
 }
+
+/** Separate result rows keep the detail action and the map action unambiguous. */
+@Composable
+internal fun SearchResultRow(group: Group, term: String, open: () -> Unit, map: () -> Unit) {
+    val place = group.place
+    val route = group.routes.firstOrNull()
+    val title = place?.name ?: route?.title.orEmpty()
+    val match = title.indexOf(term, ignoreCase = true)
+    val accent = pine()
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            Modifier.weight(1f).clickable(onClick = open).padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val thumb = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp))
+            when {
+                route != null -> RouteLineSample(route.preview, thumb)
+                place?.photos?.firstOrNull() != null ->
+                    AsyncImage(place.photos.first(), null, thumb, contentScale = ContentScale.Crop)
+                else -> Box(thumb.background(accent.copy(alpha = .09f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Landscape, null, tint = accent)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    androidx.compose.ui.text.buildAnnotatedString {
+                        append(title)
+                        if (match >= 0 && term.isNotEmpty()) addStyle(
+                            androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = FontWeight.Bold),
+                            match, match + term.length,
+                        )
+                    },
+                    fontWeight = FontWeight.Medium, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = if (place != null) tr("${place.count} 条线路", "${place.count} routes") else route?.summary.orEmpty()
+                Text(subtitle, fontSize = 14.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val caption = place?.json?.text("summary") ?: route?.placeName.orEmpty()
+                if (caption.isNotBlank() && !title.contains(caption)) {
+                    Text(caption, fontSize = 13.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (group.point != null) IconButton(map) {
+            Icon(Icons.Outlined.Map, tr("在地图上查看 $title", "Show $title on map"), tint = accent)
+        }
+    }
+}
+
+@Composable
+internal fun SearchPreview(route: Route, open: () -> Unit, close: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f).clickable(onClick = open), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(route.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(route.summary, color = muted(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(tr("查看详情", "Details"), color = pine(), fontSize = 15.sp)
+        }
+        IconButton(close) { Icon(Icons.Outlined.Cancel, tr("返回结果", "Back to results"), tint = muted()) }
+    }
+}
