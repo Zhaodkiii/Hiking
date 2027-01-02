@@ -43,6 +43,7 @@ urlpatterns = [
     path("route-publications/cancel-by-key/", s4.PublicationCancel.as_view()),
     path("me/routes/", s4.OwnedRoutes.as_view()),
     path("me/favorites/", s4.Favorites.as_view()),
+    path("me/favorites/statuses/", s4.FavoriteStatuses.as_view()),
     path("me/favorites/<uuid:route_id>/", s4.Favorites.as_view()),
     path("routes/<uuid:route_id>/withdraw/", s4.RouteWithdraw.as_view()),
     path("routes/<uuid:route_id>/versions/<int:version_no>/offline-manifest/", s4.OfflineManifest.as_view()),

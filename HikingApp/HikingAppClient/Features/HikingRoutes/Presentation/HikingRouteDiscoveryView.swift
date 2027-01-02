@@ -244,20 +244,27 @@ struct HikingDestinationDiscoveryView: View {
 }
 
 struct HikingDestinationDetailView: View {
+    @State private var showOuting = false
+    @State private var plazaDay: Date?
     let api: DestinationAPI
     let initial: HikingDestination
     let selectRoute: ((HikingPublishedRoute) -> Void)?
 
+    var homeGallery: HomePlaceGallery? = nil
     @State private var destination: HikingDestination?
     @State private var relation: PlaceRelation = .all
     @State private var refreshID = UUID()
-    @State private var regionName: String?
+    @State private var resolvedRegion: HikingRegion?
+    @State private var loadedRelation: PlaceRelation?
     @State private var routes = DiscoveryResults<HikingPublishedRoute>()
     @State private var detailError: String?
     @State private var unavailable = false
     @State private var cachedArea: Date?
     @State private var selection: RouteSelection?
     private var current: HikingDestination { destination ?? initial }
+    private var activeGallery: HomePlaceGallery? {
+        current.id == homeGallery?.source.id ? homeGallery : nil
+    }
 
     private struct RouteSelection: Identifiable, Hashable {
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -274,7 +281,7 @@ struct HikingDestinationDetailView: View {
                 ContentUnavailableView(L10n.ui("目的地已不可访问"), systemImage: "mountain.2")
             } else {
                 HikingDestinationDetailContent(
-                    api: api, destination: current, relation: $relation, refreshID: refreshID, region: regionName,
+                    api: api, destination: current, relation: $relation, refreshID: refreshID, region: current.regionName ?? resolvedRegion?.name,
                     cachedAt: cachedArea, detailError: detailError,
                     routes: routes.items, cachedRoutes: routes.cachedAt,
                     routeError: routes.error, loading: routes.loading, selectRoute: selectRoute,
@@ -284,7 +291,8 @@ struct HikingDestinationDetailView: View {
                         selection = RouteSelection(filters: selected, nearby: nearby)
                     },
                     retryDetail: { Task { await loadDestination() } },
-                    retryRoutes: { Task { await loadRoutes() } }
+                    retryRoutes: { Task { await loadRoutes() } }, homeGallery: activeGallery,
+                    selectedDate: $plazaDay, onCreate: { showOuting = true }
                 )
             }
         }
@@ -296,6 +304,7 @@ struct HikingDestinationDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .hikingDestinationAccessRevoked)) { notice in
             guard let id = notice.object as? UUID, id == UUID(uuidString: initial.id) else { return }
             unavailable = true
+            showOuting = false
             destination = nil
             selection = nil
             routes.reset()
@@ -306,36 +315,39 @@ struct HikingDestinationDetailView: View {
             Task { await loadRoutes() }
         }
         .task { if destination == nil { await loadDestination() } }
-        .task(id: relation) { routes.reset(); await loadRoutes() }
-        .task(id: current.regionCode) { await loadRegion() }
+        .task(id: relation) {
+            if loadedRelation != relation { routes.reset() }
+            await loadRoutes()
+        }
+        .task(id: destination?.regionCode) { await loadRegion() }
         .refreshable {
             refreshID = UUID()
+            PlazaCalendar.shared.invalidate()
             await HikingDiscoveryReader.$intent.withValue(.refresh) {
                 async let detail: Void = loadDestination()
                 async let trails: Void = loadRoutes()
                 _ = await (detail, trails)
             }
         }
+        .modifier(OutingComposerPresentation(api: api, place: .init(id: current.id, name: current.name),
+                                             route: nil, showOuting: $showOuting, plazaDay: $plazaDay))
     }
 
     private func loadRegion() async {
-        let code = current.regionCode
-        guard !code.isEmpty else { return }
-        var cursor: String?
-        regionName = nil
-        repeat {
-            guard let page = try? await api.regions(cursor: cursor), !Task.isCancelled else { return }
-            if let region = page.items.first(where: { $0.regionCode == code }) {
-                regionName = region.name
-                return
-            }
-            cursor = page.nextCursor
-        } while cursor != nil
+        // Older servers and saved destinations may only provide the region code.
+        guard let destination, destination.regionName == nil else { return }
+        let code = destination.regionCode
+        guard !code.isEmpty, resolvedRegion?.regionCode != code else { return }
+        resolvedRegion = nil
+        let page = try? await api.regions(query: code)
+        guard !Task.isCancelled else { return }
+        resolvedRegion = page?.items.first { $0.regionCode == code }
     }
 
     private func loadRoutes() async {
+        loadedRelation = relation
         await routes.load(more: false) { cursor, cache in
-            try await api.routes(destination: initial.id, relation: relation, cursor: cursor, onCache: cache)
+            try await api.routes(destination: initial.id, relation: relation, gallery: activeGallery == nil, cursor: cursor, onCache: cache)
         }
     }
 

@@ -227,8 +227,9 @@ extension NoticeSession {
             await fetchDevices()
         } catch { queueMessage = L10n.ui("未能停用该设备，请刷新设备状态") }
     }
-    func refreshPreferences() async {
+    func refreshPreferences(ifStale automatic: Bool = false) async {
         guard !refreshingPreferences else { return }
+        if automatic && preferenceWindow.remaining() > 0 { return }
         refreshingPreferences = true
         defer { refreshingPreferences = false }
         if let result = try? await request(.init("preferences/")) {
@@ -238,6 +239,7 @@ extension NoticeSession {
     }
     func acceptPreferences(_ result: NoticeValue) async {
         guard result["revision"].integer >= (Int(preferenceRevision) ?? 0), result["values"] != .null else { return }
+        preferenceWindow.recordSuccess()
         let changed = prefs != result["values"]
         prefs = result["values"]
         preferenceRevision = result["revision"].text

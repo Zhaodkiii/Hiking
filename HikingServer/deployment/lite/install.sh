@@ -32,6 +32,6 @@ EOF
 done
 install -d /etc/systemd/system/hiking-web.service.d
 printf '[Service]\nEnvironment=DB_CONN_MAX_AGE=0\n' >/etc/systemd/system/hiking-web.service.d/db.conf
-printf '[Service]\nEnvironment=HIKING_CACHE_PROJECTIONS=files,routes\n' >/etc/systemd/system/hiking-web.service.d/window.conf
+printf '[Service]\nEnvironment=HIKING_CACHE_PROJECTIONS=files,routes,regions,destinations,detail\n' >/etc/systemd/system/hiking-web.service.d/window.conf
 systemctl daemon-reload
 systemctl enable --now hiking-web hiking-worker hiking-beat

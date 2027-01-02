@@ -1,6 +1,12 @@
 import SwiftUI
 import MapKit
 
+struct HomePlaceGallery {
+    let source: HikingDestination
+    let photos: [HomePlacePhoto]
+    let page: Int
+}
+
 struct HikingHomePlaceCard: View {
     let api: DestinationAPI
     let place: HikingDestination
@@ -9,6 +15,7 @@ struct HikingHomePlaceCard: View {
     let preview: Bool
     let navigate: (HikingHomeDestination) -> Void
     let focus: (String) -> Void
+    var coverTransition: (namespace: Namespace.ID, open: (HikingHomeDestination) -> Void)? = nil
     @State private var photoPage: Int? = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
@@ -45,7 +52,12 @@ struct HikingHomePlaceCard: View {
         VStack(alignment: .leading, spacing: 9) {
             if preview { title }
             if !preview || !photos.isEmpty || routes.isEmpty {
-                cover(photos)
+                if let coverTransition {
+                    cover(photos)
+                        .matchedTransitionSource(id: HikingHomeDestination.place(place).id, in: coverTransition.namespace)
+                } else {
+                    cover(photos)
+                }
             }
             if !preview {
                 title
@@ -87,7 +99,7 @@ struct HikingHomePlaceCard: View {
                     pagedRoutes
                 }
                 if preview && routes.count > routesPerPage {
-                    Button(L10n.ui("查看全部 {1} 条线路", "\(routes.count)")) { navigate(.place(place)) }
+                    Button(L10n.ui("查看全部 {1} 条线路", "\(routes.count)")) { navigate(detail) }
                 }
             }
         }
@@ -113,20 +125,21 @@ struct HikingHomePlaceCard: View {
         let pages = (allRoutes.count + routesPerPage - 1) / routesPerPage
         return VStack(spacing: 9) {
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 0) {
+                LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(0..<pages, id: \.self) { page in
                         VStack(spacing: 9) {
                             routeRows(start: page * routesPerPage)
                         }
-                        .containerRelativeFrame(.horizontal)
+                        // Leave 16 pt between pages and reveal 13 pt of the next route thumbnail.
+                        .containerRelativeFrame(.horizontal) { width, _ in max(1, width - 29) }
                         .id(page)
                     }
                 }
                 .scrollTargetLayout()
             }
             .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $routePage, anchor: .center)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $routePage, anchor: .leading)
 
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
@@ -166,9 +179,20 @@ struct HikingHomePlaceCard: View {
         }
     }
 
+    private var detail: HikingHomeDestination {
+        let photos = HomePlacePhoto.gallery(place: place, routes: coverRoutes)
+        guard !photos.isEmpty else { return .place(place) }
+        let index = min(max(0, photoPage ?? 0), photos.count - 1)
+        return .place(place, HomePlaceGallery(source: place, photos: photos, page: index))
+    }
+
     private func openPlace() {
-        if preview { navigate(.place(place)) }
-        else { focus("place-" + place.id) }
+        navigate(detail)
+    }
+
+    private func openCover() {
+        if let coverTransition { coverTransition.open(detail) }
+        else { openPlace() }
     }
 
     private var title: some View {
@@ -211,12 +235,16 @@ struct HikingHomePlaceCard: View {
             .overlay {
                 GeometryReader { frame in
                     if photos.isEmpty {
-                        Button { focus("place-" + place.id) } label: {
+                        Button {
+                            if preview { focus("place-" + place.id) } else { openCover() }
+                        } label: {
                             fallback(frame.size.height).contentShape(.rect)
-                        }.buttonStyle(.plain).accessibilityLabel(L10n.ui("地图查看") + place.name)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(preview ? L10n.ui("地图查看") + place.name : place.name)
                     } else {
                         HomePhotoPages(count: photos.count, page: $photoPage) { index in
-                            Button(action: openPlace) {
+                            Button(action: openCover) {
                                 photo(photos[index], size: frame.size)
                                     .frame(width: frame.size.width, height: frame.size.height)
                                     .clipped().contentShape(.rect)
@@ -231,7 +259,7 @@ struct HikingHomePlaceCard: View {
                             HomeMapInset(api: api, place: place, routes: expanded ? mapRoutes : [], title: place.name,
                                          paletteOffset: currentPage * routesPerPage,
                                          expandedSize: expanded ? frame.size : nil) {
-                                focus("place-" + place.id)
+                                if expanded { openCover() } else { focus("place-" + place.id) }
                             }
                         }
                     }
@@ -246,7 +274,7 @@ struct HikingHomePlaceCard: View {
             }
             .overlay(alignment: .topLeading) {
                 if !preview {
-                    Button { focus("place-" + place.id) } label: {
+                    Button(action: openCover) {
                         Label(L10n.ui("地点"), systemImage: "mountain.2.fill").font(.caption.bold())
                             .padding(8).foregroundStyle(.white).background(.black.opacity(0.7), in: Capsule())
                     }.padding(10)

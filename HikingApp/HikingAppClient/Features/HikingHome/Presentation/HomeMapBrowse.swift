@@ -22,6 +22,7 @@ struct HomeMapBrowse {
     var search: HomeSearchSession? = nil
     var preview: HomeBrowsePreview? = nil
     var photoPin: HomePhotoPin? = nil
+    var previewStops: ((PublicRouteStops) -> Void)? = nil
     var focusRoute: (String) -> Void = { _ in }
 
     var live: Bool { mode == .live }

@@ -152,6 +152,7 @@ class DestinationDetail(PublicJSONView):
         if row.status != Destination.Status.PUBLISHED:
             raise APIError("DESTINATION_NOT_FOUND", status_code=404)
         data = s.destination_data(row)
+        data["region_name"] = REGION_NAMES.get(row.region_code, row.region_code)
         from .weather import forecast_enabled
         data["guide"] = s.public_guide(row)
         data["forecast_available"] = forecast_enabled(row)
@@ -261,6 +262,9 @@ class RouteList(PublicJSONView):
             if row.published_version_id in by_version:
                 item["place_match"] = by_version[row.published_version_id]
             items.append(item)
+        if destination and filters.get("gallery") and items:
+            from .map_window import destination_gallery
+            destination_gallery(items, destination.uuid)
         result = {"items": items, "next_cursor": cursor}
         if explore or filters.get("include_destinations"):
             places = s.destination_query().select_related(None).defer("draft").filter(

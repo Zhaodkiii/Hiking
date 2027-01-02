@@ -16,6 +16,83 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         return (DestinationAPI(baseURL: url, accountID: account, tokens: auth), auth)
     }
 
+    @MainActor @Observable final class TestScene {
+        var phase: ScenePhase = .active
+    }
+
+    private struct PresencePage: View {
+        let scene: TestScene
+        let live: RecordingLiveSession
+        let runtime: ChatRuntime
+
+        var body: some View {
+            Color.clear.modifier(MapPresenceHost(live: live))
+                .environment(runtime)
+                .environment(\.scenePhase, scene.phase)
+        }
+    }
+
+    @MainActor func testMapShortReturnsKeepBothSocketsAndLongReturnCatchesUp() async throws {
+        struct Seed: Decodable { let account, peer_account: Int64; let place, destination: String }
+        let info = URL.documentsDirectory.appendingPathComponent("HK27/info")
+        guard FileManager.default.fileExists(atPath: info.path) else { throw XCTSkip("需要隔离的 HK27 模拟服务") }
+        let seed = try JSONDecoder().decode(Seed.self, from: Data(contentsOf: info))
+        let (api, auth) = try await client(seed.account, "token")
+        let (other, peerAuth) = try await client(seed.peer_account, "peer-token")
+        defer { Task { await auth.clearTokens(); await peerAuth.clearTokens() } }
+
+        let runtime = ChatRuntime(api: api, store: try ChatStore(directory: nil))
+        let live = RecordingLiveSession()
+        let scene = TestScene()
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        defer { window.isHidden = true; window.rootViewController = nil; live.leave(); runtime.stop() }
+        await runtime.start()
+        let page = try await api.discoverRooms(["destination_id": seed.destination])
+        try await live.enter(XCTUnwrap(page.items.first { $0.id == seed.place }), runtime: runtime)
+        window.rootViewController = UIHostingController(rootView: PresencePage(scene: scene, live: live, runtime: runtime))
+        window.makeKeyAndVisible()
+        let feeds = runtime.api.availability.sockets
+        for _ in 0..<80 {
+            if runtime.connected && feeds.allObjects.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(600))
+        let before = Set(feeds.allObjects.map(ObjectIdentifier.init))
+        XCTAssertEqual(before.count, 2)
+        let generation = runtime.generation
+        for _ in 0..<2 {
+            scene.phase = .background
+            runtime.enterBackground()
+            try await Task.sleep(for: .milliseconds(1500))
+            scene.phase = .active
+            XCTAssertTrue(runtime.resumeConnections())
+            await runtime.start()
+            try await Task.sleep(for: .milliseconds(900))
+            XCTAssertTrue(runtime.connected)
+            XCTAssertFalse(runtime.connectionDelayed)
+            XCTAssertEqual(runtime.generation, generation)
+            XCTAssertEqual(Set(feeds.allObjects.map(ObjectIdentifier.init)), before)
+        }
+
+        scene.phase = .background
+        runtime.enterBackground(grace: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(runtime.realtimeSuspended)
+        XCTAssertTrue(feeds.allObjects.isEmpty)
+        let message = ChatSend(clientMessageId: UUID().uuidString.lowercased(), kind: "text", body: "在山顶等大家",
+                               presenceSnapshot: ChatPresenceInput(identity: "unknown"), location: ChatLocationInput(state: "omitted"))
+        let receipt: ChatReceipt = try await ChatAPI(api: other).post("rooms/\(seed.place)/messages/", body: message)
+        scene.phase = .active
+        await runtime.start()
+        for _ in 0..<80 {
+            if runtime.connected && feeds.allObjects.count == 2 && runtime.messages.contains(where: { $0.id == receipt.messageId }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(runtime.connected)
+        XCTAssertEqual(feeds.allObjects.count, 2)
+        XCTAssertTrue(runtime.messages.contains { $0.id == receipt.messageId })
+    }
+
     @MainActor private func capture<V: View>(_ name: String, _ view: V, in window: UIWindow,
                                              runtime: ChatRuntime, dark: Bool = false) async throws {
         window.overrideUserInterfaceStyle = dark ? .dark : .light

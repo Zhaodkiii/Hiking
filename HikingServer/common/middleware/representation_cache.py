@@ -74,6 +74,10 @@ class RepresentationCacheMiddleware:
             and not data.get("clusters")
         ):
             fresh, maximum = 60, 60
+        # Public cursors expire after one hour, with issuance rounded down by up to 30 min.
+        if policy in {"regions", "destinations"} and isinstance(data, dict) and data.get("next_cursor"):
+            fresh = min(fresh, 1500)
+            maximum = fresh
         if policy == "files":
             response["Cache-Control"] = "private, no-cache"
         else:

@@ -11,6 +11,7 @@ struct HikingHomeMap: View {
     private var search: HomeSearchSession? { liveGroup == nil ? searchSession : nil }
     let preview: HomeBrowsePreview?
     var photoPin: HomePhotoPin? = nil
+    var previewStops: ((PublicRouteStops) -> Void)? = nil
     let groups: [HomeExploreGroup]
     var markers: [HikingDestination] = []
     let launch: HomeMapLaunch
@@ -49,6 +50,32 @@ struct HikingHomeMap: View {
     @State private var reconnect = 0
     @State private var placeDetail = false
     @State private var routeDetail: HikingPublishedRoute?
+    @State private var liveStop: PublicRouteStops?
+    @State private var livePhotoPin: HomePhotoPin?
+    @State private var liveCluster: PublicRouteStops?
+
+    private func showLiveStops(_ stops: PublicRouteStops?) {
+        livePhotoPin = nil
+        liveStop = nil
+        liveCluster = nil
+        guard let stops, !stops.points.isEmpty, stops.route.versionId == selectedID else { return }
+        if stops.isCluster { liveCluster = stops }
+        else { liveStop = stops }
+    }
+
+    private var activePhotoPin: HomePhotoPin? {
+        if liveGroup != nil {
+            guard routesVisibility.visible, !live.composing, avatars.selection.isEmpty,
+                  livePhotoPin?.route.versionId == selectedID else { return nil }
+            return livePhotoPin
+        }
+        return mapPreview?.route?.versionId == photoPin?.route.versionId ? photoPin : nil
+    }
+
+    private var stopHandler: ((PublicRouteStops) -> Void)? {
+        if liveGroup != nil { return { showLiveStops($0) } }
+        return mapPreview?.route == nil ? nil : previewStops
+    }
     @State private var directTarget: OutingPerson?
     @State private var sharingSheet = false
     @State private var shareMinutes = 0
@@ -79,11 +106,12 @@ struct HikingHomeMap: View {
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
-                      interrupt: { launch.interrupt() }, search: search, preview: mapPreview, photoPin: mapPreview?.route?.versionId == photoPin?.route.versionId ? photoPin : nil,
+                      interrupt: { launch.interrupt() }, search: search, preview: mapPreview, photoPin: activePhotoPin,
+                      previewStops: stopHandler,
                       focusRoute: { selection = $0 })
     }
 
-    var body: some View {
+    private var mapWithControls: some View {
         canvas
             .overlay(alignment: .top) {
                 if let liveGroup { header(liveGroup.place).transition(.opacity) }
@@ -133,6 +161,15 @@ struct HikingHomeMap: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: choices.isEmpty)
+    }
+
+    private var mapWithSelection: some View {
+        mapWithControls
+            .sheet(item: $liveCluster) { stops in
+                HomeRouteStopDetail(stops: stops, api: runtime.destinationAPI)
+            }
+            .onChange(of: selectedID) { showLiveStops(nil) }
+            .onChange(of: routesVisibility.visible) { if !routesVisibility.visible { showLiveStops(nil) } }
             .onChange(of: requestedPlace?.id) {
                 guard let group = requestedPlace else { return }
                 requestedPlace = nil
@@ -166,6 +203,10 @@ struct HikingHomeMap: View {
                 }
             }
             .onChange(of: locationTarget?.id) { launch.interrupt(); target = locationTarget; selection = nil }
+    }
+
+    var body: some View {
+        mapWithSelection
             .task(id: "\(place?.id ?? "")-\(retry)") {
                 guard let place, loaded == nil || failed else { return }
                 // A complete explore group already has all overview paths. The place
@@ -269,6 +310,7 @@ struct HikingHomeMap: View {
     }
 
     private func exit() {
+        showLiveStops(nil)
         endEditing()
         stopSharing?.cancel()
         avatars.dismiss()
@@ -369,6 +411,11 @@ struct HikingHomeMap: View {
                 if loaded == nil && items.isEmpty && !failed && (place?.publishedRouteCount ?? 0) > 0 {
                     ProgressView().padding().glassEffect()
                 } else {
+                    if let liveStop, liveStop.route.versionId == selectedID, avatars.selection.isEmpty {
+                        RouteStopPreview(api: runtime.destinationAPI, stops: liveStop,
+                                         pinChanged: { livePhotoPin = $0 }) { showLiveStops(nil) }
+                            .frame(maxWidth: 480)
+                    }
                     HikingLiveRouteCards(routes: items, selectedID: mapRouteID,
                         onOpen: { routeDetail = $0 }, destination: place)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -387,7 +434,7 @@ struct HikingHomeMap: View {
 
     @ViewBuilder private var chatBar: some View {
         if let room = live.room {
-            if !runtime.connected || live.connectionDelayed {
+            if runtime.connectionDelayed || runtime.offline || live.connectionDelayed {
                 Button(L10n.ui("连接中断 · 重试"), systemImage: "wifi.exclamationmark") {
                     runtime.reconnectIfNeeded()
                     reconnect += 1

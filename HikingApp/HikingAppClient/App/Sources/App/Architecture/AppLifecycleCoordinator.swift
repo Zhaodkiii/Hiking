@@ -30,6 +30,7 @@ final class AppLifecycleCoordinator: ObservableObject {
     private var online = false
     private var active = true
     private var failureCount = 0
+    private var validationWindow = RefreshWindow(seconds: 300)
 
     init(
         sessionStore: AppSessionStore,
@@ -70,6 +71,12 @@ final class AppLifecycleCoordinator: ObservableObject {
         }
         await sessionStore.restoreIfNeeded()
         guard !Task.isCancelled else { return }
+        // A short background visit must not restart the five-minute interval.
+        let remaining = validationWindow.remaining()
+        if canUseCloud, remaining > 0 {
+            if timer == nil, validationTask == nil { scheduleValidation(after: remaining) }
+            return
+        }
         startValidation()
     }
 
@@ -82,7 +89,7 @@ final class AppLifecycleCoordinator: ObservableObject {
 
     func suspendValidation() {
         active = false
-        stopValidation()
+        stopValidation(preservingSuccess: true)
     }
 
     func dismissInvalidationMessage() {
@@ -150,7 +157,8 @@ final class AppLifecycleCoordinator: ObservableObject {
         startValidation()
     }
 
-    private func stopValidation() {
+    private func stopValidation(preservingSuccess: Bool = false) {
+        if !preservingSuccess { validationWindow.invalidate() }
         timer?.cancel()
         timer = nil
         validationTask?.cancel()
@@ -162,6 +170,7 @@ final class AppLifecycleCoordinator: ObservableObject {
         guard !signingOut, online, active, validationTask == nil, sessionState != .loading else { return }
         timer?.cancel()
         timer = nil
+        validationWindow.invalidate()
         validationTask = Task { [weak self] in
             guard let self else { return }
             await self.runtimeTask?.value
@@ -217,7 +226,8 @@ final class AppLifecycleCoordinator: ObservableObject {
             }
             authorization = .verified
             failureCount = 0
-            scheduleValidation(after: 300)
+            validationWindow.recordSuccess()
+            scheduleValidation(after: validationWindow.remaining())
         case .retry:
             retryLater()
         case .superseded:
@@ -231,12 +241,12 @@ final class AppLifecycleCoordinator: ObservableObject {
 
     private func retryLater() {
         if !canUseCloud { authorization = .retrying }
-        let delays = [3, 10, 30, 60, 120, 300]
+        let delays: [TimeInterval] = [3, 10, 30, 60, 120, 300]
         scheduleValidation(after: delays[min(failureCount, delays.count - 1)])
         failureCount += 1
     }
 
-    private func scheduleValidation(after seconds: Int) {
+    private func scheduleValidation(after seconds: TimeInterval) {
         timer?.cancel()
         timer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }

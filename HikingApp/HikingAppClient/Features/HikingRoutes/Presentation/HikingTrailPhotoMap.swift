@@ -1,6 +1,23 @@
 import SwiftUI
 import MapKit
 
+extension HikingPublishedRoute {
+    func altitude(atMileage distance: Double?) -> Double? {
+        guard let distance, distance.isFinite, distance >= 0 else { return nil }
+        for run in elevationProfile ?? [] {
+            guard let low = run.first, let high = run.last,
+                  distance >= low.distanceM, distance <= high.distanceM else { continue }
+            guard let upper = run.firstIndex(where: { $0.distanceM >= distance }) else { continue }
+            let b = run[upper]
+            if upper == 0 || b.distanceM == distance { return b.altitudeM }
+            let a = run[upper - 1]
+            let fraction = (distance - a.distanceM) / (b.distanceM - a.distanceM)
+            return a.altitudeM + fraction * (b.altitudeM - a.altitudeM)
+        }
+        return nil
+    }
+}
+
 /// A route-level photo is not necessarily geotagged. Only a waypoint supplies a pin.
 struct TrailPhotoStop: Identifiable {
     typealias Point = HikingOfflineWaypoints.Waypoint
@@ -8,26 +25,14 @@ struct TrailPhotoStop: Identifiable {
     let point: Point?
     let altitude: Double?
     var id: UUID { photo.fileId }
-    var name: String { point?.name ?? L10n.ui("沿途照片") }
+    var name: String { point.map(TrailHighlight.title) ?? L10n.ui("沿途照片") }
     var coordinate: CLLocationCoordinate2D? { point?.location.map(HikingCoordinates.mapPoint) }
 
     static func album(_ route: HikingPublishedRoute) -> [Self] {
         var seen = Set<UUID>()
         var result: [Self] = []
         for point in HikingRoutePublicContent.ordered(route.waypoints ?? []) where !point.photos.isEmpty {
-            let altitude = point.distanceFromStartM.flatMap { distance -> Double? in
-                for run in route.elevationProfile ?? [] {
-                    guard let low = run.first, let high = run.last,
-                          distance >= low.distanceM, distance <= high.distanceM else { continue }
-                    guard let upper = run.firstIndex(where: { $0.distanceM >= distance }) else { continue }
-                    let b = run[upper]
-                    if upper == 0 || b.distanceM == distance { return b.altitudeM }
-                    let a = run[upper - 1]
-                    let fraction = (distance - a.distanceM) / (b.distanceM - a.distanceM)
-                    return a.altitudeM + fraction * (b.altitudeM - a.altitudeM)
-                }
-                return nil
-            }
+            let altitude = route.altitude(atMileage: point.distanceFromStartM)
             for photo in point.photos.sorted(by: { ($0.sortOrder ?? .max) < ($1.sortOrder ?? .max) })
             where seen.insert(photo.fileId).inserted {
                 result.append(Self(photo: photo, point: point, altitude: altitude))
@@ -40,44 +45,288 @@ struct TrailPhotoStop: Identifiable {
     }
 }
 
+struct TrailHighlight: Identifiable {
+    typealias Point = TrailPhotoStop.Point
+    enum ID: Hashable { case waypoint(UUID), photo(UUID) }
+    let id: ID
+    let point: Point?
+    let index: Int?
+    let count: Int
+    let altitude: Double?
+
+    static func make(_ route: HikingPublishedRoute, album: [TrailPhotoStop]) -> [Self] {
+        let grouped = Dictionary(grouping: album.indices, by: { album[$0].point?.id })
+        var items = HikingRoutePublicContent.ordered(route.waypoints ?? []).map { point in
+            let indices = grouped[point.id] ?? []
+            return Self(id: .waypoint(point.id), point: point, index: indices.first, count: indices.count,
+                        altitude: route.altitude(atMileage: point.distanceFromStartM))
+        }
+        for i in grouped[nil] ?? [] {
+            items.append(Self(id: .photo(album[i].id), point: nil, index: i, count: 1, altitude: nil))
+        }
+        return items
+    }
+
+    static func title(_ point: Point) -> String {
+        let text = point.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !["", "标注点", "标记点", "地点照片"].contains(text) { return text }
+        switch point.category {
+        case "start": return L10n.ui("起点")
+        case "end": return L10n.ui("终点")
+        case "water": return L10n.ui("水源")
+        case "hazard", "danger": return L10n.ui("风险")
+        default: return point.photos.isEmpty ? L10n.ui("沿途地点") : L10n.ui("沿途照片")
+        }
+    }
+
+    var name: String { point.map(Self.title) ?? L10n.ui("沿途照片") }
+    var detail: String {
+        [point?.mileage, altitude.map { L10n.ui("海拔") + String(format: " %.0f m", $0) }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var symbol: String {
+        switch point?.category {
+        case "water": "drop.fill"
+        case "hazard", "danger": "exclamationmark.triangle.fill"
+        case "start": "flag.fill"
+        case "end": "flag.checkered"
+        case "camp", "campsite": "tent.fill"
+        default: "mappin"
+        }
+    }
+
+    var tint: Color {
+        switch point?.category {
+        case "water": .blue
+        case "hazard", "danger": .orange
+        default: HikingDiscoveryStyle.forest
+        }
+    }
+}
+
+private struct HighlightCover: View {
+    let item: TrailHighlight
+    let route: HikingPublishedRoute
+    let api: DestinationAPI
+    let album: [TrailPhotoStop]
+    let links: TrailPhotoLinks
+    var compact = false
+    var active = true
+    var scrolling = false
+    var flashID: UUID?
+    var display: (TrailPhotoStop, UIImage) -> Void = { _, _ in }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let i = item.index {
+                let stop = album[i]
+                HikingRoutePublicThumbnail(api: api, route: route, fileID: stop.photo.thumbnailFileId,
+                    width: proxy.size.width, height: proxy.size.height,
+                    trail: TrailPhotoRequest(links: links, batch: TrailPhotoLinks.batch(album, at: i),
+                        inWindow: active, deferMiss: scrolling, selected: flashID == stop.id) { image in
+                            display(stop, image)
+                        })
+                    .overlay(alignment: .topTrailing) {
+                        if item.count > 1 {
+                            Label(String(item.count), systemImage: "square.on.square")
+                                .font(compact ? .caption2.bold() : .caption.bold())
+                                .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(.black.opacity(0.65), in: Capsule()).padding(compact ? 3 : 8)
+                        }
+                    }
+            } else {
+                ZStack {
+                    item.tint.opacity(0.10)
+                    VStack(spacing: 10) {
+                        Image(systemName: item.symbol).font(compact ? .title2 : .largeTitle)
+                        if !compact { Text(item.name).font(.headline).lineLimit(2) }
+                    }.foregroundStyle(item.tint)
+                }
+            }
+        }.clipShape(.rect(cornerRadius: compact ? 12 : 16))
+    }
+}
+
+private struct HighlightTimeline: View {
+    enum Filter: CaseIterable {
+        case all, photos, water, hazards
+        var title: String {
+            switch self {
+            case .all: L10n.ui("全部")
+            case .photos: L10n.ui("照片")
+            case .water: L10n.ui("水源")
+            case .hazards: L10n.ui("风险")
+            }
+        }
+        func matches(_ item: TrailHighlight) -> Bool {
+            switch self {
+            case .all: true
+            case .photos: item.index != nil
+            case .water: item.point?.category == "water"
+            case .hazards: ["hazard", "danger"].contains(item.point?.category ?? "")
+            }
+        }
+    }
+    let route: HikingPublishedRoute
+    let api: DestinationAPI
+    let album: [TrailPhotoStop]
+    let highlights: [TrailHighlight]
+    let links: TrailPhotoLinks
+    @State private var filter = Filter.all
+    @State private var selected: TrailPhotoStop.Point?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(Filter.allCases, id: \.self) { option in
+                        if highlights.contains(where: option.matches) {
+                            Button { filter = option } label: {
+                                Text(option.title + (option == .all ? " " + String(highlights.count) : ""))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(filter == option ? Color.white : .primary)
+                                    .padding(.horizontal, 16).padding(.vertical, 8)
+                                    .background(filter == option ? HikingDiscoveryStyle.forest : Color(uiColor: .secondarySystemBackground), in: Capsule())
+                                    .frame(minHeight: 44)
+                            }.accessibilityAddTraits(filter == option ? .isSelected : [])
+                        }
+                    }
+                }.padding(.horizontal, 18)
+            }.scrollIndicators(.hidden)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(highlights.filter(filter.matches)) { item in
+                        if let point = item.point {
+                            Button { selected = point } label: { row(item) }.buttonStyle(.plain)
+                        } else if let index = item.index {
+                            NavigationLink {
+                                HikingTrailPhotoMap(api: api, route: route, album: album, start: index)
+                            } label: { row(item) }.buttonStyle(.plain)
+                        }
+                    }
+                }.padding(.horizontal, 18)
+            }.id(filter)
+        }
+        .navigationTitle(L10n.ui("沿途看点")).navigationBarTitleDisplayMode(.inline)
+        .modifier(TrailPointSheet(route: route, api: api, selected: $selected))
+    }
+
+    private func row(_ item: TrailHighlight) -> some View {
+        HStack(spacing: 14) {
+            Rectangle().fill(HikingDiscoveryStyle.forest.opacity(0.22)).frame(width: 2)
+                .overlay { Circle().fill(.background).strokeBorder(HikingDiscoveryStyle.forest, lineWidth: 2).frame(width: 10, height: 10) }
+                .padding(.horizontal, 4)
+            HighlightCover(item: item, route: route, api: api, album: album, links: links, compact: true)
+                .frame(width: 68, height: 68).padding(.vertical, 12)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.name).font(.headline)
+                if !item.detail.isEmpty { Text(item.detail).font(.footnote).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.contentShape(Rectangle())
+    }
+}
+
 struct TrailPhotoSection: View {
+    @State private var scrolling = false
+    @State private var flashID: UUID?
+    @State private var current = 0
+    @State private var links = TrailPhotoLinks()
+    @State private var candidate: UUID?
     let api: DestinationAPI
     let route: HikingPublishedRoute
     let album: [TrailPhotoStop]
+    let highlights: [TrailHighlight]
+    var cursor: RouteDetailCursor? = nil
+    @State private var selected: TrailPhotoStop.Point?
 
     var body: some View {
-        NavigationLink {
-            HikingTrailPhotoMap(api: api, route: route, album: album, start: 0)
-        } label: {
+        VStack(spacing: 8) {
             HStack {
-                Text(L10n.ui("沿途")).font(.title2.bold()).foregroundStyle(.primary)
+                Text(L10n.ui("沿途看点")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text(L10n.ui("全部 {1} 张", "\(album.count)"))
-                Image(systemName: "chevron.right").font(.caption)
-            }.frame(minHeight: 44).contentShape(Rectangle())
-        }.accessibilityIdentifier("hikingRoute.scenery")
+                NavigationLink {
+                    HighlightTimeline(route: route, api: api, album: album, highlights: highlights, links: links)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(L10n.ui("全部") + " " + String(highlights.count))
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }.frame(minHeight: 44)
+                }.accessibilityIdentifier("hikingRoute.scenery")
+            }
+            carousel
+            if highlights.indices.contains(current), let point = highlights[current].point {
+                let item = highlights[current]
+                Button { selected = point } label: {
+                    HStack(spacing: 10) {
+                        Text(item.name).font(.headline).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(item.detail).font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("route.marker.\(point.id)")
+            }
+        }
+        .modifier(TrailPointSheet(route: route, api: api, selected: $selected))
+    }
+
+    private func cover(_ item: TrailHighlight, at index: Int) -> some View {
+        HighlightCover(item: item, route: route, api: api, album: album, links: links,
+                       active: abs(current - index) <= 1, scrolling: scrolling, flashID: flashID) { stop, image in
+            guard flashID == stop.id, stop.coordinate != nil else { return }
+            cursor?.photo = (stop, image)
+        }.frame(height: 145).containerRelativeFrame(.horizontal) { w, _ in w * 0.82 }
+            .accessibilityLabel(item.name)
+    }
+
+    private var carousel: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 10) {
-                ForEach(Array(album.enumerated()), id: \.element.id) { index, stop in
-                    NavigationLink {
-                        HikingTrailPhotoMap(api: api, route: route, album: album, start: index)
-                    } label: {
-                        GeometryReader { proxy in
-                            HikingRoutePublicThumbnail(api: api, route: route, fileID: stop.photo.thumbnailFileId,
-                                width: proxy.size.width, height: proxy.size.height)
-                            .overlay {
-                                LinearGradient(colors: [.clear, .black.opacity(0.62)], startPoint: .center, endPoint: .bottom)
-                            }
-                            .overlay(alignment: .bottomLeading) {
-                                Text([stop.point?.mileage, stop.name].compactMap { $0 }.joined(separator: "  "))
-                                    .font(.subheadline.bold()).foregroundStyle(.white).lineLimit(2).padding(12)
-                            }
-                        }.frame(height: 145).containerRelativeFrame(.horizontal) { w, _ in w * 0.78 }
-                            .clipShape(.rect(cornerRadius: 16))
-                    }.buttonStyle(.plain).accessibilityIdentifier("hikingRoute.photo.\(index)")
+                ForEach(Array(highlights.enumerated()), id: \.element.id) { index, item in
+                    if let photo = item.index {
+                        NavigationLink {
+                            HikingTrailPhotoMap(api: api, route: route, album: album, start: photo)
+                        } label: { cover(item, at: index) }
+                        .buttonStyle(.plain).accessibilityIdentifier("hikingRoute.photo.\(photo)")
+                    } else if let point = item.point {
+                        Button { selected = point } label: { cover(item, at: index) }.buttonStyle(.plain)
+                    }
                 }
             }.scrollTargetLayout()
         }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
+        .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+        .onScrollGeometryChange(for: Int.self) { geometry in
+            let step = geometry.containerSize.width * 0.82 + 10
+            let offset = geometry.contentOffset.x + geometry.contentInsets.leading
+            return min(highlights.count - 1, max(0, Int((offset / step).rounded())))
+        } action: { _, index in
+            guard highlights.indices.contains(index) else { return }
+            current = index
+            guard scrolling, let cursor else { return }
+            flashID = nil
+            withAnimation(.easeOut(duration: 0.09)) { cursor.photo = nil }
+            let stop = highlights[index].index.map { album[$0] }
+            candidate = stop?.coordinate == nil ? nil : stop?.id
+        }
+        .task(id: candidate) {
+            guard let candidate else { return }
+            do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+            guard !Task.isCancelled else { return }
+            flashID = candidate
+        }
+        .task(id: cursor?.photo?.stop.id) {
+            guard let cursor, let id = cursor.photo?.stop.id else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard cursor.photo?.stop.id == id else { return }
+            withAnimation(.easeOut(duration: 0.18)) { cursor.photo = nil }
+            flashID = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { _ in
+            if route.blockedForImageRead(api) { cursor?.photo = nil; flashID = nil }
+        }
+        .onDisappear { cursor?.photo = nil; flashID = nil; candidate = nil }
     }
 }
 

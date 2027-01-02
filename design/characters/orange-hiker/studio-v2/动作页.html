@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>橙衣徒步者 · 动作图鉴</title>
+<style>
+:root{--paper:#faf9f4;--pine:#124936;--ink:#1e332a;--orange:#ff983e;--line:#d9ded4;--muted:#5e7066;--serif:"Songti SC","STSong","Noto Serif CJK SC",serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+body:has(dialog[open]){overflow:hidden}
+button,a{touch-action:manipulation;cursor:pointer;color:inherit;font:inherit;transition:background .15s;-webkit-tap-highlight-color:transparent}
+button{border:none;background:transparent;padding:0}
+a{text-decoration:none}
+:focus-visible{outline:3px solid #d36413;outline-offset:3px}
+svg{width:1.28em;height:1.28em;vertical-align:middle;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}
+img,video{display:block}
+h1,h2,h3,p,figure{margin:0}
+.wrap{width:min(1140px,91%);margin:auto}
+.row{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.inline{display:flex;align-items:center;gap:.55rem}
+header{padding:26px 0;font-weight:650}
+.brand{font-size:21px;letter-spacing:.06em}
+.brand svg{height:40px;width:46px;color:var(--pine)}
+header nav{display:flex;align-items:center;gap:28px;color:var(--pine);font-size:15px}
+.source svg{width:1.1em;height:1.1em}
+header a:hover{text-decoration:underline;text-underline-offset:6px}
+.ghost{padding:9px 16px;border:1px solid #bdc9bc;border-radius:40px}
+.ghost:hover,.circle:hover{background:#e6ecdf}
+.hero{display:grid;grid-template-columns:1.1fr 1fr;overflow:hidden;border-radius:24px;background:#eaeae1}
+.intro{isolation:isolate;position:relative;display:flex;flex-direction:column;justify-content:center;gap:28px;background:#103e30;color:#fffff7;padding:clamp(28px,4.2vw,60px)}
+.terrain{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;color:#cddebd;opacity:.16;stroke-width:1.1}
+.eyebrow{font-weight:600;font-size:14px;letter-spacing:.22em;color:#eff6e6}
+.sun{height:11px;width:11px;border-radius:100%;background:var(--orange)}
+h1{font:700 clamp(38px,4.7vw,66px)/1.15 var(--serif);letter-spacing:.045em;margin-bottom:15px}
+.stats{font-size:15px;color:#dae6d8;letter-spacing:.04em}
+.chapters{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.chapters button{position:relative;display:flex;align-items:center;gap:12px;border-radius:12px;background:#ffffff10;min-height:54px;text-align:left;padding:0 14px;font-weight:600}
+.chapters button:hover{background:#ffffff21}
+.chapters small{font-size:13px;opacity:.73;font-weight:500}
+.chapters button[aria-current=true]{background:var(--orange);color:#1e3128}
+.chapters button:focus-visible{outline-color:white}
+.player{display:grid;place-items:center;position:relative;min-height:430px;background:radial-gradient(ellipse at center,#fffcf3,#e8e7dc)}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.player p{max-width:80%}
+[hidden]{display:none!important}
+.status{color:#dceadf;letter-spacing:.02em;font-size:14px}
+#now{font-variant-numeric:tabular-nums}
+#repeat{gap:6px;line-height:36px}
+#repeat[aria-pressed=true]{color:#ffb175;font-weight:650}
+#catalogue{padding:64px 0 30px}
+h2{font:700 33px/1.3 var(--serif);letter-spacing:.05em}
+.tabs{display:flex;gap:26px;letter-spacing:.05em}
+.tabs button{position:relative;color:var(--muted);letter-spacing:inherit}
+.tabs button[aria-pressed=true]{color:var(--ink)}
+.tabs button[aria-pressed=true]::after{content:"";position:absolute;bottom:-8px;left:0;right:0;height:3px;border-radius:4px;background:var(--orange)}
+.tabs button:hover{color:var(--pine)}
+.switch{display:flex;align-items:center;border-radius:40px;background:#e9ece4;padding:4px}
+.switch button{border-radius:40px;font-weight:600;font-size:14px;padding:9px 18px;color:#405a4d}
+.switch button[aria-pressed=true]{color:white;background:var(--pine)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px 20px}
+.card{min-width:0}
+.image{display:block;position:relative;width:100%;overflow:hidden;border-radius:18px;background:#f0efe8}
+.card:nth-child(3n+2) .image{background:#eaf0e7}
+.card:nth-child(3n) .image{background:#f4eade}
+.image:focus-visible{outline-offset:5px}
+.card .number,.expand{position:absolute;z-index:1;border-radius:100%;top:15px;display:grid;place-items:center;height:33px;width:33px;font-size:14px;font-weight:600;color:var(--pine);background:#fffdf5da}
+.number{left:15px}
+.expand{right:15px}
+.image:hover .expand{background:white}
+.panel{display:flex;gap:2%;justify-content:center;align-items:center}
+.panel figure{display:flex;flex-direction:column;justify-content:center;position:relative;min-width:0;align-items:center;flex:1 1 0}
+.panel img{object-fit:contain;min-width:0;width:100%;filter:drop-shadow(1px 8px 6px rgba(38,28,16,.065))}
+.panel figcaption{font-size:13px;letter-spacing:.08em;color:var(--muted);margin-top:12px}
+.image .panel{aspect-ratio:4/5;padding:9% 3% 5%}
+.image img{height:auto;aspect-ratio:4/5}
+.image figcaption:only-child,.image .panel figure:only-child figcaption{display:none}
+.grid:has(.panel figure+figure){grid-template-columns:repeat(2,minmax(0,1fr))}
+.image .panel:has(figure+figure){aspect-ratio:1.28;padding:9% 3% 4%;gap:1px}
+.info{padding:16px 4px 0}
+h3{font-size:21px;font-weight:650;letter-spacing:.025em}
+.frame{font-size:14px;color:var(--muted);margin-top:3px}
+.jump{font-size:14px;font-weight:600;color:var(--pine);padding:10px 14px;background:#e4ece1;border-radius:50px}
+.jump:hover{background:#d8e6d4}
+.jump svg{width:14px;height:14px}
+footer{margin-top:55px;padding:24px 0 42px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+footer a{color:var(--pine);font-weight:600;white-space:nowrap}
+dialog{width:min(1000px,95vw);height:min(92vh,960px);height:min(92dvh,960px);border:0;border-radius:24px;color:inherit;background:var(--paper);padding:20px 28px}
+dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:14px}
+dialog::backdrop{background:#071d16c7;backdrop-filter:blur(8px)}
+#viewer{border-radius:16px;background:#efeee7;overflow:hidden;min-height:0}
+#viewer figure{height:100%;padding:20px 0}
+#viewer a{display:block;width:100%;height:calc(100% - 32px);cursor:zoom-in}
+#viewer img{height:100%;width:100%}
+.circle{display:grid;place-items:center;flex:none;border-radius:100%;height:44px;width:44px;border:1px solid var(--line);color:var(--pine)}
+#close{background:#e9ece4;border:0}
+#title{font-size:26px}
+@media(max-width:940px){
+.hero{grid-template-columns:1.18fr 1fr}
+.intro{padding:28px;gap:20px}
+.chapters button{gap:8px;font-size:15px;padding:0 9px}
+.grid{gap:30px 14px}
+.info{gap:4px}
+.jump{font-size:13px;padding:9px 12px}
+}
+@media(max-width:760px){
+.wrap{width:92%}
+header{padding:15px 0}
+.brand{font-size:18px}
+.brand svg{width:36px;height:32px}
+header a[href="#catalogue"],.source span{display:none}
+header nav{gap:12px}
+.source{display:grid;place-items:center;width:38px;height:38px;border:1px solid #bdc9bc;border-radius:50%}
+.source svg{width:18px;height:18px}
+.ghost{font-size:14px;padding:8px 12px}
+.hero{display:flex;flex-direction:column;border-radius:19px;background:#103e30}
+.intro{display:contents}
+.terrain,.eyebrow{display:none}
+.headings{order:0;padding:22px 22px 16px;color:white}
+h1{font-size:33px;margin-bottom:6px}
+.stats{font-size:13px}
+.player{order:1;height:min(94vw,48vh);min-height:255px}
+.chapters{order:2;padding:17px 15px 0;gap:6px}
+.chapters button{min-height:43px;border-radius:10px;justify-content:center;gap:7px}
+.status{order:3;padding:6px 19px 10px;font-size:13px}
+#catalogue{padding:36px 0 20px;gap:24px;align-items:start;flex-direction:column}
+.tabs{gap:22px}
+h2{font-size:27px}
+.switch button{font-size:13px;padding:9px 13px}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 12px}
+.grid:has(.panel figure+figure){grid-template-columns:1fr}
+.image{border-radius:13px}
+.card .number,.expand{width:25px;height:25px;font-size:12px;top:8px}
+.number{left:8px}.expand{right:8px}
+h3{font-size:17px}
+.frame{font-size:12px}
+.info{padding:10px 1px 0}
+.jump{height:39px;width:39px;justify-content:center;padding:0}
+.jump span{display:none}
+dialog{padding:14px;border-radius:18px}
+#title{font-size:21px}
+#viewer:has(figure+figure){flex-direction:column;gap:0}
+#viewer figure{min-height:0;padding:5px;width:100%}
+#viewer figcaption{margin:0}
+#viewer a{height:calc(100% - 23px)}
+footer{margin-top:32px;font-size:12px}
+}
+@media(max-width:395px){
+header.row{gap:6px}
+header nav{gap:6px}
+.brand{letter-spacing:0;gap:6px;font-size:16px}
+.ghost{padding:8px 9px;gap:4px}
+.chapters button{font-size:14px;padding:0 6px}
+.switch button{padding:9px}
+dialog .switch button{padding:9px 6px;font-size:12px}
+dialog .row{gap:6px}
+.circle{height:39px;width:39px}
+}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true">
+  <defs>
+    <symbol id="compare" viewBox="0 0 24 24"><path d="M8 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M16 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M12 2v20"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 3 21 12 6 21Z"/></symbol>
+    <symbol id="large" viewBox="0 0 24 24"><path d="M4 10V4h6M4 4l6 6M20 14v6h-6M20 20l-6-6"/></symbol>
+    <symbol id="loop" viewBox="0 0 24 24"><path d="M3 13V9a4 4 0 0 1 4-4h13l-3-3m3 3-3 3m4 3v4a4 4 0 0 1-4 4H4l3 3m-3-3 3-3"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  </defs>
+</svg>
+<div class="wrap">
+<header class="row" id="top">
+  <div class="brand inline"><svg viewBox="0 0 52 42" aria-hidden="true"><circle cx="36" cy="10" r="8" fill="#f18b33" stroke="none"/><path d="M2 36 20 7l12 19 6-8 12 18Z" stroke-width="3.2"/><path d="M13 19l7 3 5-5M20 36l12-10" stroke-width="3.2"/></svg>橙衣徒步者</div>
+  <nav>
+    <a id="go-actions" href="#catalogue">浏览动作</a>
+    <a class="inline source" href="Orange.blend" download="Orange.blend" title="下载 Blender 源文件 Orange.blend" aria-label="下载 Blender 源文件 Orange.blend">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 16v3q0 2 2 2h14q2 0 2-2v-3"/></svg><span>Blender 源文件</span>
+    </a>
+    <button class="inline ghost" id="pair"><svg aria-hidden="true"><use href="#compare"/></svg>对照原图</button></nav>
+</header>
+<main>
+<section id="reel" class="hero" aria-label="动画预览">
+  <div class="intro">
+    <svg class="terrain" aria-hidden="true" viewBox="0 0 530 470" preserveAspectRatio="xMidYMid slice">
+      <defs><path id="contour" d="M392-60c-40 97 1 122 62 129s48 84 133 107"/></defs>
+      <g id="contours"></g><use href="#contours" transform="translate(530 470) rotate(180)"/>
+    </svg>
+    <div class="eyebrow inline"><span class="sun"></span>山野手册 &nbsp; / &nbsp; 01</div>
+    <div class="headings">
+      <h1>徒步动作图鉴</h1>
+      <p class="stats">9 个动作&nbsp; · &nbsp;18 秒&nbsp; · &nbsp;12 帧/秒预览</p>
+    </div>
+    <nav class="chapters" aria-label="选择动作开始播放" id="chapters"></nav>
+    <div class="status row"><span id="now"></span><button class="inline" id="repeat" aria-pressed="false"><svg aria-hidden="true"><use href="#loop"/></svg>单段循环</button></div>
+  </div>
+  <div class="player">
+    <video id="movie" controls muted playsinline preload="metadata" src="renders/动作预览.mp4" poster="renders/10.png" aria-label="九段徒步动作，无声"></video>
+    <p id="offline" hidden>未能载入动画。请将本页与 renders 文件夹放在一起，再用浏览器打开。</p>
+  </div>
+</section>
+<section aria-label="动作与视角">
+  <div id="catalogue" class="row">
+    <h2 class="tabs">
+      <button id="stills" aria-controls="cards" aria-pressed="true">动作定帧</button>
+      <button id="angles" aria-controls="cards" aria-pressed="false">角色视角</button>
+    </h2>
+    <div id="view-mode" class="switch" role="group" aria-label="图片类型"></div>
+  </div>
+  <div class="grid" id="cards"></div>
+</section>
+</main>
+<footer class="row"><p>Blender 源文件为 24 帧/秒，动作始于第 25 帧，每段 48 帧。</p><a href="renders/19.png" target="_blank" rel="noopener">试衣底模</a><a href="#top">返回顶部 ↑</a></footer>
+</div>
+<dialog aria-labelledby="title" id="detail">
+  <div class="row"><div><h2 id="title"></h2><p class="frame" id="frames"></p></div><button aria-label="关闭" id="close" class="circle" autofocus><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+  <div class="panel" id="viewer"></div>
+  <div class="row"><button class="circle" id="prev" aria-label="上一个动作"><svg style="transform:rotate(180deg)"><use href="#arrow"/></svg></button>
+    <div id="detail-mode" class="switch" role="group" aria-label="大图显示方式"></div>
+    <button class="circle" id="next" aria-label="下一个动作"><svg><use href="#arrow"/></svg></button>
+  </div>
+</dialog>
+<script>
+'use strict';
+const names=['挥手','行走','跑步','上坡','下坡','看地图','拍照','休息','登顶'];
+const angles=['正面','左侧','背面','右侧','左前','右前','左后','右后','俯视'];
+const modes=['模型渲染','原始参考','并排对照'];
+const el=id=>document.getElementById(id);
+const movie=el('movie'), dialog=el('detail'), chapters=el('chapters');
+const icon=ref=>'<svg aria-hidden="true"><use href="#'+ref+'"/></svg>';
+const frames=i=>'第 '+(25+48*i)+'–'+(72+48*i)+' 帧';
+let showAngles=false, lastAngle=0;
+const label=i=>showAngles?angles[i]:names[i];
+const number=i=>showAngles?'0'+(i+1):String(i+10);
+let active=0, cardMode=0, zoomMode=0, selected=0, repeat=false;
+el('contours').innerHTML=Array.from({length:16},(_,i)=>'<use href="#contour" transform="translate('+i*9+' '+(-11*i)+')"/>').join('');
+function imagePanel(i,mode,lazy=false){
+  return [0,1].filter(n=>mode===2||mode===n).map(n=>{
+    const src=n?'../'+(showAngles?'views':'actions')+'/'+number(i)+'-'+label(i)+'.png':'renders/'+number(i)+'.png';
+    const img='<img '+(lazy?'loading="lazy" ':'')+'src="'+src+'" alt="'+label(i)+' · '+modes[n]+'">';
+    const content=lazy?img:'<a href="'+src+'" target="_blank" rel="noopener" title="查看原尺寸">'+img+'</a>';
+    return '<figure>'+content+'<figcaption>'+modes[n]+'</figcaption></figure>';
+  }).join('');
+}
+function switcher(id,fn){
+  modes.forEach((text,i)=>{
+    const b=document.createElement('button');
+    b.textContent=text;
+    b.onclick=()=>fn(i);
+    el(id).append(b);
+  });
+}
+function highlight(id,mode){
+  [...el(id).children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===mode)));
+}
+function gallery(mode){
+  cardMode=mode;
+  highlight('view-mode',mode);
+  document.querySelectorAll('.image .panel').forEach((node,i)=>node.innerHTML=imagePanel(i,mode,true));
+}
+function enlarge(i,mode){
+  const count=showAngles?angles.length:names.length;
+  selected=(i+count)%count;
+  if(showAngles)lastAngle=selected;
+  zoomMode=mode;
+  highlight('detail-mode',mode);
+  el('title').textContent=number(selected)+' · '+label(selected);
+  el('frames').textContent=showAngles?'角色视角　'+(selected+1)+' / '+count:frames(selected);
+  el('prev').setAttribute('aria-label',showAngles?'上一个视角':'上一个动作');
+  el('next').setAttribute('aria-label',showAngles?'下一个视角':'下一个动作');
+  el('viewer').innerHTML=imagePanel(selected,mode);
+  if(!dialog.open){movie.pause(); dialog.showModal()}
+}
+function chapter(i){
+  active=i;
+  [...chapters.children].forEach((b,k)=>b.setAttribute('aria-current',String(k===i)));
+  el('now').textContent=names[i]+'　'+frames(i);
+}
+function play(i){
+  chapter(i);
+  movie.currentTime=i*2;
+  movie.play().catch(()=>{if(movie.error)offline()});
+}
+function track(){
+  if(movie.seeking)return;
+  const t=movie.currentTime;
+  if(repeat&&t>=active*2+1.99&&!movie.paused){movie.currentTime=active*2;return}
+  const i=Math.min(8,Math.floor(t/2));
+  if(i!==active)chapter(i);
+}
+function tick(){
+  if(movie.paused)return;
+  track();
+  requestAnimationFrame(tick);
+}
+function offline(){
+  movie.hidden=true;
+  el('offline').hidden=false;
+  el('repeat').disabled=true;
+}
+names.forEach((name,i)=>{
+  const b=document.createElement('button');
+  b.innerHTML='<small>'+(i+10)+'</small>'+name;
+  b.onclick=()=>play(i);
+  chapters.append(b);
+});
+function catalogue(turn){
+  showAngles=turn;
+  el('stills').setAttribute('aria-pressed',String(!turn));
+  el('angles').setAttribute('aria-pressed',String(turn));
+  el('cards').replaceChildren();
+  (turn?angles:names).forEach((name,i)=>{
+    const card=document.createElement('article');
+    const action=turn?'对照':'播放';
+    const tag=turn?'':'<p class="frame">'+frames(i)+'</p>';
+    card.className='card';
+    card.innerHTML='<button class="image" aria-label="放大'+name+'"><span class="number">'+number(i)+'</span><span class="expand">'+icon('large')+
+      '</span><span class="panel"></span></button><div class="info row"><div><h3>'+name+'</h3>'+tag+'</div><button class="jump inline" aria-label="'+action+name+'">'+icon(turn?'compare':'play')+'<span>'+action+'</span></button></div>';
+    card.querySelector('.image').onclick=()=>enlarge(i,cardMode);
+    card.querySelector('.jump').onclick=()=>{
+      if(turn){enlarge(i,2);return}
+      el('reel').scrollIntoView({block:'center'});
+      play(i);
+    };
+    el('cards').append(card);
+  });
+  gallery(cardMode);
+}
+el('stills').onclick=el('go-actions').onclick=()=>catalogue(false);
+el('angles').onclick=()=>catalogue(true);
+switcher('view-mode',gallery);
+switcher('detail-mode',m=>enlarge(selected,m));
+el('pair').onclick=()=>enlarge(showAngles?lastAngle:active,2);
+el('prev').onclick=()=>enlarge(selected-1,zoomMode);
+el('next').onclick=()=>enlarge(selected+1,zoomMode);
+el('close').onclick=()=>dialog.close();
+dialog.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+    e.preventDefault();
+    enlarge(selected+(e.key==='ArrowRight'?1:-1),zoomMode);
+  }
+});
+dialog.addEventListener('click',e=>{
+  if(e.target!==dialog)return;
+  const b=dialog.getBoundingClientRect();
+  if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dialog.close();
+});
+el('repeat').onclick=()=>{
+  repeat=!repeat;
+  el('repeat').setAttribute('aria-pressed',String(repeat));
+  if(repeat&&movie.paused)play(active);
+};
+movie.addEventListener('play',tick);
+movie.addEventListener('seeked',()=>{
+  const i=Math.min(8,Math.floor(movie.currentTime/2));
+  if(i!==active)chapter(i);
+});
+movie.addEventListener('ended',()=>{if(repeat)play(active)});
+movie.addEventListener('error',offline);
+if(movie.error)offline();
+chapter(0);catalogue(false);
+</script>
+</body>
+</html>

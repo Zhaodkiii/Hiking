@@ -23,8 +23,10 @@ struct LiveRouteDetail {
             if let metadata, metadata.id == route.id, metadata.versionId == route.versionId {
                 version.waypoints = metadata.waypoints
                 version.photos = metadata.photos
+                if version.elevationProfile == nil { version.elevationProfile = metadata.elevationProfile }
             }
         }
+        if version.elevationProfile == nil { version.elevationProfile = route.elevationProfile }
         return try await prepare(version, for: route)
     }
 

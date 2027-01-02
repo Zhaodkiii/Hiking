@@ -85,7 +85,7 @@ class PositionSocketTests(Base, TransactionTestCase):
             "positions_only": True,
         }
         await socket.send_input({"type": "websocket.receive", "text": json.dumps(auth)})
-        await self.read(socket, "ready")
+        self.assertNotIn("private_revision", await self.read(socket, "ready"))
         return socket
 
     async def expect(self, socket, longitudes):

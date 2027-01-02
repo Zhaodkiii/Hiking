@@ -13,10 +13,10 @@ struct HikingPublishedRouteView: View {
     @State private var showOffline = false
     @State private var showOuting = false
     @State private var plazaDay: Date?
-    @State private var plazaRevision = 0
     @ObservedObject private var offline = HikingOfflineRouteStore.shared
     @State private var weather = HikingRouteWeather()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var lifecycle = AppRefreshLifecycle()
     @State private var version: HikingPublishedRoute?
     @State private var cachedVersion: Date?
     @State private var unavailable = false
@@ -62,7 +62,7 @@ struct HikingPublishedRouteView: View {
                 detailPage
             }
         }
-        .navigationTitle(unavailable || blocked ? L10n.ui("线路详情") : (compact ? route.detailTitle : ""))
+        .navigationTitle(unavailable || blocked ? L10n.ui("线路详情") : (compact ? route.heading.title : ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackgroundVisibility(unavailable || compact ? .visible : .hidden, for: .navigationBar)
         .toolbar {
@@ -90,13 +90,14 @@ struct HikingPublishedRouteView: View {
             version = nil
             unavailable = true
         }
+        .onChange(of: scenePhase, initial: true) { _, phase in lifecycle.update(phase) }
         .onAppear(perform: refreshBaseMapStatus)
         .onChange(of: downloaded?.directory) { refreshBaseMapStatus() }
     }
 
     private var weatherRequestID: String {
         let point = HikingRouteDetailContent.trailhead(for: route)
-        return "\(route.versionId)-\(point?.latitude ?? 999)-\(point?.longitude ?? 999)-\(weather.retry)-\(scenePhase)"
+        return "\(route.versionId)-\(point?.latitude ?? 999)-\(point?.longitude ?? 999)-\(weather.retry)-\(lifecycle.active)"
     }
 
     private var place: OutingPlace? {
@@ -110,45 +111,49 @@ struct HikingPublishedRouteView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let place {
                     PlazaWindow(api: api, place: place, routes: [route], selectRoute: selectRoute,
-                                routeVersion: route.versionId, selectedDate: $plazaDay)
-                        .id("\(route.versionId)-\(api.accountID ?? 0)-\(plazaRevision)")
+                                routeVersion: route.versionId,
+                                onCreate: { showOuting = true }, overview: { content.overview(hasHeader: true) })
+                        .id("\(route.versionId)-\(api.accountID ?? 0)")
+                } else {
+                    content.overview(hasHeader: false)
                 }
-                content.overview(hasHeader: place != nil, invite: {
-                    if api.accountID == nil { planning.signIn() } else { showOuting = true }
-                })
                 versionStatus
                 content.track
                 if HikingRouteDetailContent.trailhead(for: route) != nil {
-                    HikingRouteWeatherCard(weather: weather, inlineWeek: true)
-                        .padding(inset)
+                    VStack(spacing: 18) {
+                        Divider()
+                        HStack {
+                            Text(L10n.ui("天气预报")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Text(L10n.ui("线路起点")).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        HikingRouteWeatherCard(weather: weather, inlineWeek: true)
+                    }.padding(inset)
                 }
             }
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
         }
+        // Scope refresh to the route scroll view, outside the presented forms.
+        .refreshable {
+            await HikingDiscoveryReader.$intent.withValue(.refresh) { await load() }
+            PlazaCalendar.shared.invalidate()
+        }
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.visibleRect.minY > (place == nil ? 60 : min(geometry.containerSize.width, readableWidth) / 1.18)
+            geometry.visibleRect.minY > (place == nil ? 60 : min(geometry.containerSize.width, readableWidth) / 1.50)
         } action: { _, value in compact = value }
         .task(id: weatherRequestID) {
-            guard scenePhase == .active else { return }
+            guard lifecycle.active else { return }
             await weather.load(HikingRouteDetailContent.trailhead(for: route))
         }
         .sheet(isPresented: Binding(get: { weather.selected != nil }, set: { if !$0 { weather.selected = nil } })) {
             HikingRouteWeatherCard(weather: weather, expanded: true)
         }
-        .sheet(isPresented: $showOuting, onDismiss: { plazaRevision += 1 }) {
-            if let place {
-                NavigationStack {
-                    OutingRoster(api: api, place: place, day: plazaDay ?? OutingClock.today,
-                                 initialRoute: route) { plazaDay = $0 }
-                        .id(plazaDay ?? OutingClock.today)
-                }
-            }
-        }
+        .modifier(OutingComposerPresentation(api: api, place: place, route: route,
+                                             showOuting: $showOuting, plazaDay: $plazaDay))
         .navigationDestination(isPresented: $showOffline) {
             ScrollView { offlineSection }.navigationTitle(L10n.ui("离线使用")).navigationBarTitleDisplayMode(.inline)
         }
-        .refreshable { await load(); plazaRevision += 1 }
         .ignoresSafeArea(.container, edges: place == nil ? [] : .top)
         .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .toolbar {
@@ -469,10 +474,20 @@ struct HikingRouteFavoriteButton: View {
         .disabled(isUpdating)
         .accessibilityLabel(label)
         .accessibilityIdentifier("hikingRoute.favorite")
-        .task {
-            guard api.accountID != nil else { return }
-            let result = try? await api.isFavorite(routeID)
-            if !Task.isCancelled, !isUpdating, isFavorite == nil { isFavorite = result }
+        .task(id: RouteFavoriteScope(server: api.baseURL, account: api.accountID, route: routeID)) {
+            await readFavorite()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .routeFavoriteChanged)) { event in
+            guard let key = event.object as? FavoriteReads.Key, key.server == api.baseURL,
+                  key.account == api.accountID, key.route == routeID.lowercased() else { return }
+            Task { await readFavorite() }
+        }
+    }
+
+    private func readFavorite() async {
+        guard api.accountID != nil else { isFavorite = nil; return }
+        if let result = try? await api.isFavorite(routeID), !Task.isCancelled, !isUpdating {
+            isFavorite = result
         }
     }
 

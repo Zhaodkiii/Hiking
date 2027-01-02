@@ -5,7 +5,7 @@ import XCTest
 
 nonisolated final class HomeLiveMapTests: XCTestCase {
     @MainActor func testNotificationCenterDoesNotRestartHomeRefresh() {
-        var lifecycle = HomeRefreshLifecycle()
+        var lifecycle = AppRefreshLifecycle()
         var changes = [Bool]()
         let phases: [ScenePhase] = [.inactive, .active, .inactive, .active, .inactive, .active]
         for phase in phases {
@@ -54,14 +54,21 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         XCTAssertTrue(visibility.visible)
     }
 
-    @MainActor func testOnePagePerSwipeAndShortMotionStaysPut() {
-        let middle = LiveCardPaging(current: 2, last: 4, stride: 350)
-        XCTAssertEqual(middle.landingPage(708), 2)
-        XCTAssertEqual(middle.landingPage(660), 2)
-        XCTAssertEqual(middle.landingPage(2100), 3)
-        XCTAssertEqual(middle.landingPage(-700), 1)
-        XCTAssertEqual(LiveCardPaging(current: 0, last: 4, stride: 350).landingPage(-100), 0)
-        XCTAssertEqual(LiveCardPaging(current: 4, last: 4, stride: 350).landingPage(1800), 4)
+    @MainActor func testCardSnapResistsSmallDragsAndAllowsLongFlings() {
+        let paging = LiveCardPaging(current: 3, last: 8, stride: 350)
+        let projected: [CGFloat] = [1050, 1160, 1180, 940, 920, 2120, 330, -150, 3400]
+        XCTAssertEqual(projected.map { paging.snapIndex(projected: $0) }, [3, 3, 4, 3, 2, 6, 1, 0, 8])
+        for index in 0...8 {
+            XCTAssertEqual(paging.snapIndex(projected: CGFloat(index) * 350), index)
+        }
+    }
+
+    @MainActor func testRouteCardCenterFollowsMomentumAndReversal() {
+        let offsets: [CGFloat] = [-100, 0, 174, 176, 660, 708, 1390, 2100, 350, -700]
+        XCTAssertEqual(offsets.map { LiveCardPaging.centeredIndex(offset: $0, stride: 350, last: 4) },
+                       [0, 0, 0, 1, 2, 2, 4, 4, 1, 0])
+        XCTAssertEqual(LiveCardPaging.centeredIndex(offset: 100, stride: 0, last: 4), 0)
+        XCTAssertEqual(LiveCardPaging.centeredIndex(offset: .nan, stride: 350, last: 4), 0)
     }
 
     @MainActor func testRestoresOriginalRegionOnlyOnceAfterChangingRoute() {
@@ -401,7 +408,9 @@ extension HomeLiveMapTests {
         """)
         let waypoint = HikingOfflineWaypoints.Waypoint(id: UUID(), name: "溪流", lon: 117.003, lat: 31.004,
             category: "view", description: "沿溪而上", photos: [.init(fileId: UUID(), thumbnailFileId: UUID())])
-        full.waypoints = [waypoint]
+        let other = HikingOfflineWaypoints.Waypoint(id: UUID(), name: "山顶", lon: 117.005, lat: 31.008,
+            category: "view", description: nil, photos: [.init(fileId: UUID(), thumbnailFileId: UUID())])
+        full.waypoints = [waypoint, other]
         let detail = try await LiveRouteDetail.prepare(full, for: routes[0])
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let layer = LiveAvatarLayer()
@@ -423,13 +432,22 @@ extension HomeLiveMapTests {
                             latitudinalMeters: 400, longitudinalMeters: 400), animated: false)
         let before = map.visibleMapRect
         coordinator.update(map, model: model("a1", detail))
-        let stop = try XCTUnwrap(map.annotations.compactMap { $0 as? PublicRoutePin }.first)
+        let pins = map.annotations.compactMap { $0 as? PublicRoutePin }
+        let stop = try XCTUnwrap(pins.first { $0.point.id == waypoint.id })
         let stopView = try XCTUnwrap(coordinator.mapView(map, viewFor: stop))
         coordinator.mapView(map, didSelect: stopView)
         XCTAssertEqual(opened?.route.versionId, "a1")
         XCTAssertEqual(opened?.points.first?.id, waypoint.id)
         XCTAssertEqual(stop.point.description, "沿溪而上")
         XCTAssertEqual(stop.point.photos.first?.fileId, waypoint.photos.first?.fileId)
+        let gallery = try XCTUnwrap(opened?.previewGallery)
+        XCTAssertEqual(gallery.photos[gallery.start].id, waypoint.photos.first?.id)
+        XCTAssertEqual(gallery.photos.count, 2)
+        let cluster = MKClusterAnnotation(memberAnnotations: pins)
+        coordinator.mapView(map, didSelect: try XCTUnwrap(coordinator.mapView(map, viewFor: cluster)))
+        XCTAssertEqual(opened?.isCluster, true)
+        XCTAssertNil(opened?.previewGallery)
+        XCTAssertEqual(Set(try XCTUnwrap(opened).detailPoints.map(\.id)), [waypoint.id, other.id])
         // One muted preview plus separate casing and stroke for each GPS segment.
         XCTAssertEqual(counts(), [2, 3, 3, 4, 4])
         XCTAssertEqual(map.visibleMapRect.width, before.width, accuracy: 1)

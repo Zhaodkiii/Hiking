@@ -18,6 +18,7 @@ nonisolated struct ChatFrame: Codable, Sendable {
     var after: String? = nil
     var visibilityRevision: Int? = nil
     var heartbeatSeconds: Int? = nil
+    var privateRevision: String? = nil
     var watermark: String? = nil
     var event: ChatEvent? = nil
     var clientMessageId: String? = nil
@@ -62,6 +63,8 @@ final class ChatSocket {
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
     private var heartbeat: Task<Void, Never>?
+    private var probe: Task<Void, Never>?
+    private var probeID: String?
     private var lastResponse = Date()
     var after: String
 
@@ -92,6 +95,7 @@ final class ChatSocket {
     }
 
     func stop() {
+        api.availability.sockets.remove(self)
         loop?.cancel()
         loop = nil
         disconnect()
@@ -99,6 +103,7 @@ final class ChatSocket {
 
     private func disconnect() {
         authenticated = false
+        cancelProbe()
         subscription?.cancel()
         subscription = nil
         heartbeat?.cancel()
@@ -107,13 +112,50 @@ final class ChatSocket {
         socket = nil
     }
 
+    func cancelProbe() {
+        probe?.cancel()
+        probe = nil
+        probeID = nil
+    }
+
+    // Use the existing authenticated heartbeat so the server also validates
+    // room access and returns a watermark for missed messages.
+    func checkAfterResume() {
+        guard authenticated, let socket, probe == nil else { return }
+        probe = Task { [weak self] in
+            guard let self else { return }
+            do {
+                await subscription?.value
+                guard !Task.isCancelled, self.socket === socket else { return }
+                let frame = ping()
+                probeID = frame.id
+                try await send(frame, to: socket)
+                try await Task.sleep(for: .seconds(6))
+                guard probeID == frame.id else { return }
+            } catch {
+                guard !Task.isCancelled else { return }
+            }
+            if self.socket === socket { socket.cancel(with: .goingAway, reason: nil) }
+        }
+    }
+
+    private func ping() -> ChatFrame {
+        ChatFrame(type: "ping", roomId: positionRoom ?? room?.id, after: room == nil ? nil : after)
+    }
+
     func start(receive: @escaping @MainActor (ChatFrame) async -> Void) {
         stop()
+        api.availability.sockets.add(self)
         loop = Task { [weak self] in
             var delay = 1
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
+                    // A broken socket must not start a new login while suspended.
+                    while api.availability.backgrounded {
+                        try await Task.sleep(for: .milliseconds(250))
+                    }
+                    try Task.checkCancellation()
                     let ticket: ChatTicket = try await api.post("realtime-tickets/", body: ChatTicketBody(roomId: positionRoom))
                     try Task.checkCancellation()
                     let url = try Self.endpoint(baseURL: api.client.baseURL, socketPath: ticket.socketPath)
@@ -128,6 +170,8 @@ final class ChatSocket {
                         try Task.checkCancellation()
                         lastResponse = Date()
                         switch frame.type {
+                        case "pong":
+                            if probeID == frame.id { cancelProbe() }
                         case "ready":
                             authenticated = true
                             delay = 1
@@ -142,8 +186,9 @@ final class ChatSocket {
                         await receive(frame)
                     }
                 } catch {
+                    guard !Task.isCancelled else { return }
                     disconnect()
-                    guard !Task.isCancelled, !api.availability.disabled else { return }
+                    guard !api.availability.disabled else { return }
                     await receive(ChatFrame(type: "disconnected"))
                     try? await Task.sleep(for: .milliseconds(Int.random(in: 500...delay * 1000)))
                     delay = min(30, delay * 2)
@@ -160,9 +205,10 @@ final class ChatSocket {
                 while !Task.isCancelled {
                     try await Task.sleep(for: .seconds(interval))
                     guard let self else { return }
+                    if api.availability.backgrounded || probe != nil { continue }
                     guard Date().timeIntervalSince(lastResponse) < Double(interval * 2) else { throw URLError(.timedOut) }
                     await subscription?.value
-                    try await send(ChatFrame(type: "ping", roomId: positionRoom ?? room?.id, after: room == nil ? nil : after), to: task)
+                    try await send(ping(), to: task)
                 }
             } catch {
                 if !Task.isCancelled { task.cancel(with: .goingAway, reason: nil) }

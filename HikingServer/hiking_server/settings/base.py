@@ -208,10 +208,10 @@ INSTALLED_APPS = [
     'backoffice',
 ]
 
-# HK-31. Only the legacy private file list is on before a public rollout.
+# Public catalog projections only apply to anonymous requests.
 # An explicit empty value disables all conditional read projections.
 HIKING_CACHE_PROJECTIONS = frozenset(
-    item.strip() for item in os.getenv("HIKING_CACHE_PROJECTIONS", "files").split(",")
+    item.strip() for item in os.getenv("HIKING_CACHE_PROJECTIONS", "files,routes,regions,destinations,detail").split(",")
     if item.strip()
 )
 

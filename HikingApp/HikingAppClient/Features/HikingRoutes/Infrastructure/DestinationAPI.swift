@@ -12,8 +12,8 @@ struct DestinationAPI {
     private struct Empty: Encodable {}
     private struct Capabilities: Decodable { let allowedActions: [String] }
 
-    func regions(cursor: String? = nil) async throws -> HikingPage<HikingRegion> {
-        try await get("regions/", query: ["cursor": cursor])
+    func regions(cursor: String? = nil, query: String? = nil) async throws -> HikingPage<HikingRegion> {
+        try await get("regions/", query: ["cursor": cursor, "q": query])
     }
 
     func destinations(query: String = "", region: String = "", cursor: String? = nil,
@@ -44,10 +44,10 @@ struct DestinationAPI {
         try await get("destinations/\(id)/forecast/")
     }
 
-    func routes(destination id: String, relation: PlaceRelation? = nil, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
+    func routes(destination id: String, relation: PlaceRelation? = nil, gallery: Bool = false, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
                 cursor: String? = nil, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
         return try await get("destinations/\(id)/routes/", query: [
-            "relation": relation?.rawValue, "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
+            "gallery": gallery ? "true" : nil, "relation": relation?.rawValue, "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
             "max_duration_s": maxDuration.map(String.init), "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
         ], onCache: onCache)
     }
@@ -450,23 +450,45 @@ extension DestinationAPI {
     }
 
     func isFavorite(_ routeID: String) async throws -> Bool {
-        struct Status: Decodable { let isFavorite: Bool }
         let key = try await favoriteKey(routeID)
-        let value = try await FavoriteReads.shared.read(key) {
-            let status: Status = try await self.send("me/favorites/\(routeID)/", method: "GET",
-                                                      body: nil as Empty?, authenticated: true)
-            return status.isFavorite
+        let value = try await FavoriteReads.shared.read(key) { routes in
+            guard await tokens.sessionGeneration() == key.generation else { throw CancellationError() }
+            return try await favoriteIDs(routes)
         }
         try Task.checkCancellation()
         guard await tokens.sessionGeneration() == key.generation else { throw CancellationError() }
         return value
     }
 
+    private func favoriteIDs(_ routes: [String]) async throws -> Set<String> {
+        struct Batch: Encodable { let routeIds: [String] }
+        struct Result: Decodable { let favoriteIds: [String] }
+        struct Status: Decodable { let isFavorite: Bool }
+        if routes.count > 1 {
+            do {
+                let result: Result = try await send("me/favorites/statuses/", method: "POST",
+                                                    body: Batch(routeIds: routes), authenticated: true)
+                return Set(result.favoriteIds.map { $0.lowercased() })
+            } catch DestinationAPIError.http(let status, _) where status == 404 || status == 405 {
+                // Older servers only support the per-route read.
+            }
+        }
+        var saved = Set<String>()
+        for route in routes {
+            let status: Status = try await send("me/favorites/\(route)/", method: "GET",
+                                                body: nil as Empty?, authenticated: true)
+            if status.isFavorite { saved.insert(route) }
+        }
+        return saved
+    }
+
     func setFavorite(_ favorite: Bool, routeID: String) async throws {
         let key = try await favoriteKey(routeID)
         let _: EmptyResult = try await send("me/favorites/\(routeID)/", method: favorite ? "PUT" : "DELETE",
                                             body: Empty(), authenticated: true, noContent: EmptyResult())
+        guard await tokens.sessionGeneration() == key.generation else { throw CancellationError() }
         FavoriteReads.shared.store(favorite, for: key)
+        NotificationCenter.default.post(name: .routeFavoriteChanged, object: key)
     }
 
     func offlineManifest(routeID: String, version: Int) async throws -> HikingOfflineManifestLink {
@@ -522,17 +544,48 @@ final class FavoriteReads {
         let generation: UUID
         let route: String
     }
-    private var pending: [Key: Task<Bool, Error>] = [:]
+    private struct Scope: Hashable {
+        let server: URL
+        let account: Int64
+        let generation: UUID
+    }
+
+    private final class Batch {
+        var routes: [String] = []
+        var task: Task<Set<String>, Error>?
+    }
+
+    private var pending: [Key: Task<Set<String>, Error>] = [:]
+    private var collecting: [Scope: Batch] = [:]
     private var recent: [Key: (value: Bool, until: ContinuousClock.Instant)] = [:]
 
-    func read(_ key: Key, fetch: @escaping @MainActor () async throws -> Bool) async throws -> Bool {
+    func read(_ key: Key, fetch: @escaping @MainActor ([String]) async throws -> Set<String>) async throws -> Bool {
         if let hit = recent[key], hit.until > .now { return hit.value }
-        let task = pending[key] ?? Task { try await fetch() }
+        let task = pending[key] ?? enqueue(key, fetch: fetch)
         pending[key] = task
         defer { if pending[key] == task { pending[key] = nil } }
-        let value = try await task.value
+        let saved = try await task.value
+        let value = saved.contains(key.route)
+        // A completed toggle wins over an older read still in flight.
         if pending[key] == task { store(value, for: key) }
         return recent[key]?.value ?? value
+    }
+
+    private func enqueue(_ key: Key, fetch: @escaping @MainActor ([String]) async throws -> Set<String>) -> Task<Set<String>, Error> {
+        let scope = Scope(server: key.server, account: key.account, generation: key.generation)
+        let batch = collecting[scope] ?? Batch()
+        batch.routes.append(key.route)
+        if batch.routes.count == 50 { collecting[scope] = nil }
+        if let task = batch.task { return task }
+        collecting[scope] = batch
+        let task = Task {
+            // Collect the cards mounted together in one frame.
+            try await Task.sleep(for: .milliseconds(16))
+            if self.collecting[scope] === batch { self.collecting[scope] = nil }
+            return try await fetch(batch.routes)
+        }
+        batch.task = task
+        return task
     }
 
     func store(_ value: Bool, for key: Key) {
@@ -540,4 +593,8 @@ final class FavoriteReads {
         recent = recent.filter { $0.value.until > .now }
         recent[key] = (value, .now.advanced(by: .seconds(30)))
     }
+}
+
+extension Notification.Name {
+    static let routeFavoriteChanged = Notification.Name("hiking.routeFavoriteChanged")
 }

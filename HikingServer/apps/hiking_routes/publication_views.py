@@ -97,6 +97,16 @@ class OwnedRoutes(PrivateJSONView):
         return success_response({"items": items, "next_cursor": cursor})
 
 
+class FavoriteStatuses(PrivateJSONView):
+    def post(self, request):
+        ids = validated(publication_inputs.FavoriteStatusInput, request.data)["route_ids"]
+        # Match the single-route check, including saved routes that were withdrawn.
+        saved = RouteFavorite.objects.filter(
+            owner=request.user, route__uuid__in=ids,
+        ).values_list("route__uuid", flat=True)
+        return success_response({"favorite_ids": [str(route_id) for route_id in saved]})
+
+
 class Favorites(PrivateJSONView):
     def get(self, request, route_id=None):
         favorites = RouteFavorite.objects.filter(owner=request.user)

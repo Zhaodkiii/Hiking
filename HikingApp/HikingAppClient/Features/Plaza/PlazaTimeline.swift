@@ -153,32 +153,52 @@ private struct TimelineStop: View {
 struct EmptyTrailInvitation: View {
     let guest: Bool
     let look: TrailLook?
+    var showTitle = true
     let action: () -> Void
 
     var body: some View {
+        if showTitle {
+            card
+        } else {
+            Button(action: action) { card }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(actionID)
+        }
+    }
+
+    private var actionID: String { guest ? "timeline.login" : "place.create" }
+
+    private var actionLabel: some View {
+        HStack(spacing: 5) {
+            if !guest { Image(systemName: "plus") }
+            Text(guest ? L10n.ui("登录查看同行") : L10n.ui("发起约伴"))
+        }
+        .font(.subheadline.bold()).foregroundStyle(.white)
+        .padding(.horizontal, 15).padding(.vertical, 8)
+        .background(Color.outingGreen, in: Capsule())
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var card: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(guest ? L10n.ui("暂无公开队伍") : L10n.ui("还没有公开约伴"))
-                    .font(.headline)
-                    .accessibilityIdentifier("timeline.empty")
-                Button(action: action) {
-                    HStack(spacing: 5) {
-                        if !guest { Image(systemName: "plus") }
-                        Text(guest ? L10n.ui("登录查看同行") : L10n.ui("发起约伴"))
-                    }
-                    .font(.subheadline.bold()).foregroundStyle(.white)
-                    .padding(.horizontal, 15).padding(.vertical, 8)
-                    .background(Color.outingGreen, in: Capsule())
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityIdentifier(guest ? "timeline.login" : "place.create")
+                if showTitle {
+                    Text(guest ? L10n.ui("暂无公开队伍") : L10n.ui("还没有公开约伴"))
+                        .font(.headline)
+                        .accessibilityIdentifier("timeline.empty")
+                    Button(action: action) { actionLabel }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(actionID)
+                } else {
+                    actionLabel
+                }
             }.padding(.vertical, 13)
             Spacer(minLength: 0)
-            LiveTrailCast(cast: [look ?? TrailLook()], height: 98, seed: 0)
+            LiveTrailCast(cast: [look ?? TrailLook()], height: showTitle ? 98 : 84, seed: 0)
                 .frame(width: 86)
         }
         .padding(.horizontal, 18)
-        .frame(minHeight: 114)
+        .frame(minHeight: showTitle ? 114 : 96)
         .background {
             GeometryReader { bounds in
                 Image("TrailMeadow").resizable().scaledToFill()
@@ -196,13 +216,13 @@ struct EmptyTrailInvitation: View {
     }
 }
 
-struct PlazaTimeline<Dates: View, Detail: View>: View {
+struct PlazaTimeline<Create: View, Detail: View>: View {
     let visits: [PlazaVisit]
     let loading: Bool
     let error: String?
     let guest: Bool
     let retry: () -> Void
-    @ViewBuilder var dateControl: () -> Dates
+    @ViewBuilder var create: () -> Create
     @ViewBuilder var detail: (PlazaVisit) -> Detail
 
     @State private var all = false
@@ -216,8 +236,6 @@ struct PlazaTimeline<Dates: View, Detail: View>: View {
     var body: some View {
         VStack(spacing: 4) {
             HStack(spacing: 4) {
-                dateControl()
-                Spacer(minLength: 0)
                 if !visits.isEmpty {
                     Button { all = true } label: {
                         HStack(spacing: 6) {
@@ -226,7 +244,9 @@ struct PlazaTimeline<Dates: View, Detail: View>: View {
                         }.font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
                     }.buttonStyle(.plain).accessibilityIdentifier("timeline.all")
                 }
-            }.padding(.trailing, 12)
+                Spacer(minLength: 8)
+                create()
+            }.padding(.horizontal, 11)
             if loading && visits.isEmpty {
                 ProgressView().frame(height: 90)
             } else if let error {

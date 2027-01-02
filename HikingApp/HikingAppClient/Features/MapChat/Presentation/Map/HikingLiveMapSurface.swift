@@ -228,9 +228,13 @@ struct HikingLiveMapSurface: HikingMapContent {
         }
 
         private func draw(on map: MKMapView) {
-            map.removeOverlays(map.overlays.filter { inks[ObjectIdentifier($0)] != nil })
-            inks.removeAll()
-            guard model.showTracks else { return }
+            // Keep unchanged background paths and their renderers during route paging.
+            let previous = inks
+            inks.removeAll(keepingCapacity: true)
+            guard model.showTracks else {
+                map.removeOverlays(map.overlays.filter { previous[ObjectIdentifier($0)] != nil })
+                return
+            }
             let selected = model.selectedID
             var paths: [MKPolyline] = []
             let ordered = tracks.filter { $0.id != selected } + tracks.filter { $0.id == selected }
@@ -248,7 +252,17 @@ struct HikingLiveMapSurface: HikingMapContent {
                 inks[ObjectIdentifier(track.path)] = (color.withAlphaComponent(muted ? 0.28 : 1), muted ? 3 : (active ? 5.5 : 4))
                 paths.append(track.path)
             }
-            map.addOverlays(paths, level: .aboveRoads)
+            let retained = Set(paths.compactMap { path -> ObjectIdentifier? in
+                let key = ObjectIdentifier(path)
+                guard let old = previous[key], let next = inks[key],
+                      next.1 == 3, old.1 == next.1, old.0 == next.0 else { return nil }
+                return key
+            })
+            map.removeOverlays(map.overlays.filter {
+                let key = ObjectIdentifier($0)
+                return previous[key] != nil && !retained.contains(key)
+            })
+            map.addOverlays(paths.filter { !retained.contains(ObjectIdentifier($0)) }, level: .aboveRoads)
         }
 
         private func updateMarkers(_ map: MKMapView) {

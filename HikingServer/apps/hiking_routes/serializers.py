@@ -119,6 +119,7 @@ class ListInput(serializers.Serializer):
 
 
 class RouteListInput(ListInput):
+    gallery = serializers.BooleanField(required=False)
     explore = serializers.BooleanField(required=False)
     include_destinations = serializers.BooleanField(required=False)
     relation = serializers.ChoiceField(["all", "start", "via", "end"], required=False)

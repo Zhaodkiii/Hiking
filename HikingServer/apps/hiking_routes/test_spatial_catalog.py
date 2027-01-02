@@ -193,6 +193,22 @@ class SpatialCatalogTests(TestCase):
         self.assertNotIn("waypoints", row)
         self.assertEqual(row["photos"], version.public_photos[:1])
 
+    def test_destination_gallery_includes_waypoint_only_photos(self):
+        version = self.route.published_version
+        photos = [{"file_id": str(uuid4()), "thumbnail_file_id": str(uuid4())} for _ in range(15)]
+        version.public_photos = []
+        version.public_waypoints = [{"photos": photos + photos}]
+        version.save(update_fields=["public_photos", "public_waypoints"])
+        url = BASE + f"destinations/{self.place.uuid}/routes/"
+        def fetch(**params):
+            items = self.client.get(url, {"relation": "all", **params}).json()["data"]["items"]
+            return next(i for i in items if i["version_id"] == str(version.uuid))
+        self.assertEqual(fetch()["photos"], [])
+        row = fetch(gallery="true")
+        self.assertNotIn("waypoints", row)
+        self.assertEqual(len({p["file_id"] for p in row["photos"]}), 9)
+        self.assertEqual(row["photos"], fetch(gallery="true")["photos"])
+
     def test_home_photo_sampling_and_place_supplement(self):
         version = self.route.published_version
         photos = [{"file_id": str(uuid4()), "thumbnail_file_id": str(uuid4())} for _ in range(15)]

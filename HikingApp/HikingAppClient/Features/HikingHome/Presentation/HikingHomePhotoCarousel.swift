@@ -25,14 +25,15 @@ struct HikingHomePhotoCarousel: View {
     let open: () -> Void
     let showMap: () -> Void
     var preview = false
-    @State private var page: Int? = 0
+    var scopedPhotos: [HikingRoutePhotoStrip.Photo]?
+    @State var page: Int? = 0
 
     var pinChanged: (HomePhotoPin?) -> Void = { _ in }
     @State private var presented: HikingRoutePhotoStrip.Photo?
     @Namespace private var transition
 
     var body: some View {
-        let gallery = preview ? route.homePhotos : Array(route.homePhotos.prefix(9))
+        let gallery = preview ? (scopedPhotos ?? route.homePhotos) : Array(route.homePhotos.prefix(9))
         let hasTrack = route.geometry?.lines.contains { $0.count > 1 } == true
         if !gallery.isEmpty || hasTrack {
             Color.clear.aspectRatio(preview ? 2.2 : HomePhotoCarouselLayout.aspectRatio, contentMode: .fit)

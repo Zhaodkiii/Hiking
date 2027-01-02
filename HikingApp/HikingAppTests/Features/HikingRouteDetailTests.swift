@@ -4,6 +4,87 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class HikingRouteDetailTests: XCTestCase {
+    @MainActor func testTrailLinksShareFlightsAndRefreshOnlyOnMiss() async throws {
+        let album = (0..<21).map { _ in
+            TrailPhotoStop(photo: .init(fileId: UUID(), thumbnailFileId: UUID()), point: nil, altitude: nil)
+        }
+        let links = TrailPhotoLinks()
+        let ids = TrailPhotoLinks.batch(album, at: 0)
+        XCTAssertEqual(ids.count, 20)
+        XCTAssertEqual(TrailPhotoLinks.batch(album, at: 19), ids)
+        let tail = TrailPhotoLinks.batch(album, at: 20)
+        XCTAssertEqual(tail.count, 1)
+        var calls: [[UUID]] = []
+        let fetch: @MainActor ([UUID]) async throws -> [HikingOfflineFileLink] = { batch in
+            calls.append(batch)
+            let n = calls.count
+            try await Task.sleep(for: .milliseconds(10))
+            return batch.reversed().map { id in
+                HikingOfflineFileLink(fileId: id, url: URL(string: "https://example.test/\(n)/\(id)")!,
+                    expiresAt: Date().addingTimeInterval(n == 3 ? -1 : 600).ISO8601Format(), size: 100, sha256: "")
+            }
+        }
+        let first = Task { @MainActor in try await links.link(for: ids[0], batch: ids, fetch: fetch) }
+        let second = try await links.link(for: ids[1], batch: ids, fetch: fetch)
+        let initial = try await first.value
+        XCTAssertEqual(initial.fileId, ids[0])
+        XCTAssertEqual(second.fileId, ids[1])
+        for id in ids { _ = try await links.link(for: id, batch: ids, fetch: fetch) }
+        XCTAssertEqual(calls, [ids])
+        _ = try await links.link(for: tail[0], batch: tail, fetch: fetch)
+        XCTAssertEqual(calls, [ids, tail])
+        _ = try await links.link(for: ids[0], batch: ids, rejecting: initial.url, fetch: fetch)
+        _ = try await links.link(for: ids[1], batch: ids, fetch: fetch)
+        XCTAssertEqual(calls, [ids, tail, ids, ids])
+    }
+
+    @MainActor func testArrowFollowsMileageWithoutConnectingTrackGaps() throws {
+        let a = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let b = CLLocationCoordinate2D(latitude: 0, longitude: 0.001)
+        let c = CLLocationCoordinate2D(latitude: 0, longitude: 1)
+        let d = CLLocationCoordinate2D(latitude: 0.003, longitude: 1)
+        let path = RouteArrowPath([[a, a, b], [c, d]])
+        let east = try XCTUnwrap(path.position(0.125))
+        XCTAssertEqual(east.coordinate.longitude, 0.0005, accuracy: 0.00001)
+        XCTAssertEqual(east.angle, 90, accuracy: 0.1)
+        let north = try XCTUnwrap(path.position(0.625))
+        XCTAssertEqual(north.coordinate.latitude, 0.0015, accuracy: 0.00002)
+        XCTAssertEqual(north.coordinate.longitude, 1, accuracy: 0.00001)
+        XCTAssertEqual(north.angle, 0, accuracy: 0.1)
+        XCTAssertNil(RouteArrowPath([[a, a]]).position(0.5))
+    }
+
+    @MainActor func testRouteHeadingSeparatesOnlyNamedTraverses() throws {
+        func heading(_ name: String, type: String) throws -> (title: String, endpoints: String?) {
+            let data = Data("""
+            {"id":"r","versionId":"v","versionNo":1,"title":"\(name)","routeType":"\(type)","difficulty":"easy","distanceM":800,"coverage":"complete"}
+            """.utf8)
+            return try JSONDecoder().decode(HikingPublishedRoute.self, from: data).heading
+        }
+        let parts = try heading("武功山正穿（沈子村-龙山村）", type: "point_to_point")
+        XCTAssertEqual(parts.title, "武功山正穿")
+        XCTAssertEqual(parts.endpoints, "沈子村 → 龙山村")
+        XCTAssertNil(try heading("环线（冬季）", type: "loop").endpoints)
+    }
+
+    @MainActor func testElevationFeedbackScalesWithinRoute() {
+        let levels = [10.0, 60, 110].map { RouteDetailCursor.intensity(altitude: $0, low: 10, high: 110) }
+        XCTAssertLessThan(levels[0], levels[1])
+        XCTAssertLessThan(levels[1], levels[2])
+        XCTAssertTrue(levels.allSatisfy { (0...1).contains($0) })
+        XCTAssertTrue(RouteDetailCursor.intensity(altitude: 50, low: 50, high: 50).isFinite)
+    }
+
+    @MainActor func testTrailDurationPrefersProvidedTime() {
+        XCTAssertEqual(TrailDuration(provided: nil, distance: 24900, ascent: 1800)?.compact, "9h 30m")
+        XCTAssertEqual(TrailDuration(provided: 3600, distance: 4000, ascent: nil)?.compact, "1h")
+        XCTAssertEqual(TrailDuration(provided: 900, distance: 0, ascent: nil)?.compact, "15m")
+        XCTAssertEqual(TrailDuration(provided: 6120, distance: 24900, ascent: 1800)?.seconds, 6120)
+        XCTAssertEqual(TrailDuration(provided: nil, distance: 24900, ascent: 1800)?.seconds, 34200)
+        XCTAssertEqual(TrailDuration(provided: 0, distance: 4000, ascent: nil)?.seconds, 3600)
+        XCTAssertNil(TrailDuration(provided: nil, distance: 0, ascent: nil))
+    }
+
     @MainActor func testTrailAlbumPreservesPinsAndElevationGaps() throws {
         typealias Point = HikingOfflineWaypoints.Waypoint
         let first = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
@@ -23,10 +104,29 @@ nonisolated final class HikingRouteDetailTests: XCTestCase {
             [.init(distanceM: 0, altitudeM: 10), .init(distanceM: 100, altitudeM: 30)],
             [.init(distanceM: 600, altitudeM: 50), .init(distanceM: 800, altitudeM: 60)]
         ]
+        let summary = RouteElevationSummary(route.elevationProfile ?? [])
+        XCTAssertEqual(summary.gain, 30)
+        XCTAssertEqual(summary.loss, 0)
+        XCTAssertEqual(summary.low, 10)
+        XCTAssertEqual(summary.high, 60)
+        XCTAssertNil(RouteElevationSummary([]).gain)
         let album = TrailPhotoStop.album(route)
         XCTAssertEqual(album.map { $0.id }, [first.fileId, second.fileId, other.fileId])
         XCTAssertEqual(album.map { $0.altitude }, [20, nil, nil])
         XCTAssertEqual(album.map { $0.coordinate != nil }, [true, true, false])
+        let extra = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        route.waypoints?.append(Point(id: UUID(), name: "标注点", lon: 117, lat: 31, category: "water",
+                                      description: nil, photos: [], distanceFromStartM: 30))
+        route.waypoints?.append(Point(id: UUID(), name: "林间", lon: 117, lat: 31, category: "other",
+                                      description: nil, photos: [other, extra], distanceFromStartM: 700))
+        let standalone = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        route.photos = [other, first, standalone]
+        let items = TrailHighlight.make(route, album: TrailPhotoStop.album(route))
+        XCTAssertEqual(items.map(\.count), [0, 1, 1, 2, 1])
+        XCTAssertEqual(items.map(\.index), [nil, 0, 1, 2, 4])
+        XCTAssertEqual(items.first?.name, L10n.ui("水源"))
+        XCTAssertNil(items.last?.point)
+
     }
 
     @MainActor func testRouteWeatherUsesFirstTrackPointAndSkipsDemo() throws {

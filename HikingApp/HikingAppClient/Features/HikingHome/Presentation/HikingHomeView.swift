@@ -6,14 +6,14 @@ enum HikingHomeDestination: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     case route(HikingPublishedRoute)
-    case place(HikingDestination)
+    case place(HikingDestination, HomePlaceGallery? = nil)
     case nearby(HikingDestination)
     case favorites
 
     var id: String {
         switch self {
         case .route(let route): "route-" + route.versionId
-        case .place(let place): "place-" + place.id
+        case .place(let place, _): "place-" + place.id
         case .nearby(let place): "nearby-" + place.id
         case .favorites: "favorites"
         }
@@ -81,9 +81,20 @@ struct HikingHomeView: View {
     @State private var moreFailed = false
     @State private var selection: String?
     @State private var photoPin: HomePhotoPin?
+    @State private var stopGroup: PublicRouteStops?
+    @State private var singleStop: PublicRouteStops?
+
+    private func showRouteStops(_ stops: PublicRouteStops?) {
+        photoPin = nil
+        singleStop = nil
+        stopGroup = nil
+        guard let stops, stops.route.id == selection, !stops.points.isEmpty else { return }
+        if stops.isCluster { stopGroup = stops }
+        else { singleStop = stops }
+    }
     @State private var requestedPlace: HomeExploreGroup?
     @State private var liveGroup: HomeExploreGroup?
-    @State private var refreshLifecycle = HomeRefreshLifecycle()
+    @State private var refreshLifecycle = AppRefreshLifecycle()
     @State private var appearance = 0
     @State private var showsRegions = false
 
@@ -140,7 +151,7 @@ struct HikingHomeView: View {
                             browsingSnapshot = busy ? groups : nil
                             browsingCursor = busy ? nextCursor : nil
                         }) { inset in
-            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: mapGroups,
+            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, previewStops: showRouteStops, groups: mapGroups,
                           markers: (isReady ? mapSnapshot : retainedMap)?.markers ?? [], launch: launch, region: region,
                           loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
@@ -185,6 +196,9 @@ struct HikingHomeView: View {
                          && !searching && liveGroup == nil && !showsDistance && !showsRegions && browsingSnapshot == nil)
             .id([routeKey, distance.rawValue, order.rawValue, layer.rawValue])
         }
+        .sheet(item: $stopGroup) { stops in
+            HomeRouteStopDetail(stops: stops, api: destinationAPI)
+        }
         .sheet(isPresented: $showsDistance) { distancePicker }
         .sheet(isPresented: $showsRegions) { regionPicker }
         .environment(\.placeOpenRecording, { startRecording() })
@@ -200,7 +214,9 @@ struct HikingHomeView: View {
         .onChange(of: layer) { selection = nil }
         .onChange(of: distance) { selection = nil }
         .onChange(of: selection) {
-            if photoPin?.route.id != selection { photoPin = nil }
+            photoPin = nil
+            stopGroup = nil
+            singleStop = nil
             if selection != nil { detent = .map }
         }
         .onChange(of: detent) { if detent != .map { selection = nil } }
@@ -257,7 +273,9 @@ struct HikingHomeView: View {
             let carousel = selected.parentID != nil ? group.routes : groups.filter { $0.routes.count == 1 }.flatMap(\.routes).filter { $0.homeStart != nil || $0.id == selection }
             HikingHomeRoutePreview(api: destinationAPI, routes: carousel, selection: $selection,
                                    open: { navigate(.route($0)) }, place: group.place,
-                                   openPlace: { navigate(.place($0)) }, grouped: selected.parentID != nil, pinChanged: { photoPin = $0 })
+                                   openPlace: { navigate(.place($0)) }, grouped: selected.parentID != nil,
+                                   stops: singleStop, showStops: showRouteStops,
+                                   pinChanged: { photoPin = $0 })
                 .padding(.bottom, 8)
         }
     }
@@ -341,7 +359,8 @@ struct HikingHomeView: View {
                     if let place = group.place, group.showsPlaceCard(in: layer) {
                         HikingHomePlaceCard(api: destinationAPI, place: place, routes: group.routes,
                                             region: regionName(place.regionCode), preview: false, navigate: navigate,
-                                            focus: { _ in requestedPlace = group })
+                                            focus: { _ in requestedPlace = group },
+                                            coverTransition: (detailTransition, { openDetail($0, true) }))
                     } else if let route = group.routes.first {
                         HikingHomeRouteCard(api: destinationAPI, detailTransition: detailTransition,
                                             navigate: navigate, showMap: { selection = route.id },
@@ -569,20 +588,6 @@ struct HikingHomeView: View {
         let key: String
         let active: Bool
         let appearance: Int
-    }
-}
-
-struct HomeRefreshLifecycle {
-    private(set) var active = false
-
-    mutating func update(_ phase: ScenePhase) {
-        // Notification Center briefly interrupts interaction without leaving the foreground.
-        switch phase {
-        case .active: active = true
-        case .background: active = false
-        case .inactive: break
-        @unknown default: break
-        }
     }
 }
 

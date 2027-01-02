@@ -12,6 +12,25 @@ nonisolated struct HikingGeometry: Codable, Equatable, Sendable {
         return (shape.first ?? []).map { $0.compactMap(Self.coordinate) }
     }
 
+    // GeoJSON may carry elevation as a third ordinate even without a separate profile.
+    func trackAltitude(at distance: Double) -> Double? {
+        guard type == "LineString" || type == "MultiLineString", distance >= 0 else { return nil }
+        var offset = 0.0
+        for line in shape.first ?? [] {
+            for (a, b) in zip(line, line.dropFirst()) {
+                guard let start = Self.coordinate(a), let end = Self.coordinate(b) else { return nil }
+                let length = CLLocation(latitude: start.latitude, longitude: start.longitude)
+                    .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
+                if length > 0, distance <= offset + length {
+                    guard a.count >= 3, b.count >= 3 else { return nil }
+                    return a[2] + (b[2] - a[2]) * (distance - offset) / length
+                }
+                offset += length
+            }
+        }
+        return nil
+    }
+
     var startCoordinate: CLLocationCoordinate2D? {
         guard type == "LineString" || type == "MultiLineString", let first = shape.first?.first?.first else { return nil }
         return Self.coordinate(first)
@@ -83,6 +102,7 @@ nonisolated struct HikingDestination: Codable, Identifiable, Sendable {
     let id: String
     let name: String
     let regionCode: String
+    var regionName: String? = nil
     let summary: String?
     let centerLon: Double?
     let centerLat: Double?

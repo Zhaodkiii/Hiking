@@ -119,6 +119,31 @@ def route_photos(version, album, waypoints, day):
     return Random(f"{version}:{day}").sample(photos, min(PHOTO_LIMIT, len(photos)))
 
 
+def destination_gallery(items, destination_id):
+    """Sample across published albums and waypoints without returning waypoint payloads."""
+    today = now().date()
+    owners = {item["version_id"]: item for item in items}
+    for item in items:
+        item["photos"] = []
+    sources = s.published_routes().filter(published_version__uuid__in=owners.keys()).values_list(
+        "published_version__uuid", "published_version__public_photos", "published_version__public_waypoints"
+    ).order_by("pk")
+    candidates = []
+    for version, album, points in sources.iterator(chunk_size=10):
+        for photo in route_photos(version, album, points, today):
+            candidates.append((str(version), photo))
+    Random(f"{destination_id}:{today}").shuffle(candidates)
+    files, thumbs = set(), set()
+    for version, photo in candidates:
+        if photo["file_id"] in files or photo["thumbnail_file_id"] in thumbs:
+            continue
+        owners[version]["photos"].append(photo)
+        files.add(photo["file_id"])
+        thumbs.add(photo["thumbnail_file_id"])
+        if len(files) == PHOTO_LIMIT:
+            break
+
+
 def place_photos(place):
     guide = place.guide or {}
     urls = [*(guide.get("photos") or []),

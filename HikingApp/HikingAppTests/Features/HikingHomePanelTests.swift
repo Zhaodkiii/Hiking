@@ -220,6 +220,46 @@ extension HikingHomePanelTests {
         }
         var withPhoto = routes[0]
         withPhoto.photos = [.init(fileId: UUID(), thumbnailFileId: UUID())]
+        typealias Point = HikingOfflineWaypoints.Waypoint
+        let photo = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        let points = [0.0, 0.0001, 0.01].map { offset in
+            Point(id: UUID(), name: "标记", lon: 117 + offset, lat: 31, category: "photo",
+                  description: nil, photos: [photo])
+        }
+        let unnamed = Point(id: UUID(), name: "标注点", lon: 117.0005, lat: 31, category: "note",
+                            description: nil, photos: [photo])
+        XCTAssertEqual(unnamed.homeMarkerTitle, L10n.ui("地点照片"))
+        XCTAssertEqual(points[0].homeMarkerTitle, "标记")
+        let data3D = #"{"type":"LineString","coordinates":[[117,31,100],[117.001,31,120]]}"#
+        let geometry = try JSONDecoder().decode(HikingGeometry.self, from: Data(data3D.utf8))
+        let path = HikingReferencePath(lines: geometry.lines)
+        let mileage = try XCTUnwrap(path.waypointMileage(at: try XCTUnwrap(unnamed.location)))
+        XCTAssertEqual(mileage, 48, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(geometry.trackAltitude(at: mileage)), 110, accuracy: 0.2)
+        XCTAssertNil(withPhoto.geometry?.trackAltitude(at: mileage))
+        withPhoto.waypoints = points
+        withPhoto.elevationProfile = [[.init(distanceM: 0, altitudeM: 30), .init(distanceM: 100, altitudeM: 50)],
+                                      [.init(distanceM: 200, altitudeM: 90)]]
+        XCTAssertEqual(withPhoto.altitude(atMileage: 50), 40)
+        XCTAssertNil(withPhoto.altitude(atMileage: 150))
+        XCTAssertNil(withPhoto.altitude(atMileage: nil))
+        let group = PublicRouteStops(route: withPhoto, points: [points[0], points[2]])
+        let single = PublicRouteStops(route: withPhoto, points: [points[0]])
+        XCTAssertTrue(group.isCluster)
+        XCTAssertFalse(single.isCluster)
+        let gallery = try XCTUnwrap(single.previewGallery)
+        XCTAssertEqual(gallery.photos.count, 2)
+        XCTAssertEqual(gallery.start, 1)
+        XCTAssertEqual(gallery.photos[gallery.start].id, photo.id)
+        XCTAssertNil(group.previewGallery)
+        let next = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        var fullRoute = withPhoto
+        fullRoute.photos = [try XCTUnwrap(withPhoto.photos?.first), photo, next]
+        let middle = try XCTUnwrap(PublicRouteStops(route: fullRoute, points: [points[0]]).previewGallery)
+        XCTAssertEqual(middle.start, 1)
+        XCTAssertEqual(middle.photos[middle.start - 1].id, gallery.photos[0].id)
+        XCTAssertEqual(middle.photos[middle.start + 1].id, next.id)
+        XCTAssertEqual(group.detailPoints.map(\.id), [points[0].id, points[2].id])
         let cards = [
             AnyView(HikingHomeRoutePreview(api: api, routes: [withPhoto], selection: .constant(withPhoto.id),
                                            open: { _ in }, place: nil, openPlace: { _ in })),
@@ -228,6 +268,13 @@ extension HikingHomePanelTests {
             AnyView(HikingHomeRoutePreview(api: api, routes: routes, selection: .constant("r1"),
                                            open: { _ in }, place: place, openPlace: { _ in }))
         ]
+        let expanded = HikingHomeRoutePreview(api: api, routes: [withPhoto], selection: .constant(withPhoto.id),
+                                              open: { _ in }, place: nil, openPlace: { _ in }, stops: single)
+        let proposal = CGSize(width: 390, height: 800)
+        let compactHeight = UIHostingController(rootView: cards[0]).sizeThatFits(in: proposal).height
+        let expandedHeight = UIHostingController(rootView: expanded).sizeThatFits(in: proposal).height
+        XCTAssertLessThan(compactHeight, 180)
+        XCTAssertGreaterThan(expandedHeight, compactHeight + 120)
         for card in cards {
             let host = UIHostingController(rootView: card)
             let size = host.sizeThatFits(in: CGSize(width: 390, height: 800))

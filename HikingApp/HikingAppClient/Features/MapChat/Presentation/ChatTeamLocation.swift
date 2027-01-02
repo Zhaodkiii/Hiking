@@ -72,8 +72,8 @@ struct ChatTeamLocationView: View {
         .onChange(of: authorized) { _, allowed in if !allowed { stopAndClear() } }
         .onDisappear { stopAndClear() }
         .task(id: duration) { if duration > 0 { await share(duration) } }
-        .task(id: "\(phase)-\(retry)-\(authorized)") {
-            guard authorized, let team = room.team, phase == .active, runtime.activeRoom?.capabilities.contains("team_live") == true else { return }
+        .task(id: "\(phase == .background)-\(retry)-\(authorized)") {
+            guard authorized, let team = room.team, phase != .background, runtime.activeRoom?.capabilities.contains("team_live") == true else { return }
             let service = LocationSharingService()
             let epoch = runtime.generation
             defer { service.stop() }
@@ -81,7 +81,7 @@ struct ChatTeamLocationView: View {
                 points = []; lastUpdate = nil; staleMap = true; duration = 0
             }
             @MainActor func receive(_ page: ChatPositions) {
-                guard runtime.generation == epoch, room.id == runtime.activeRoom?.id, phase == .active,
+                guard runtime.generation == epoch, room.id == runtime.activeRoom?.id, phase != .background,
                       page.memberRevision == team.memberRevision, runtime.activeRoom?.team?.membershipEpoch == team.membershipEpoch
                 else { clear(); return }
                 guard let stamp = service.accept(page) else { return }

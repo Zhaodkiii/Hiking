@@ -1,45 +1,16 @@
+import MapKit
 import SwiftUI
 
 struct HikingRoutePublicContent: View {
     let route: HikingPublishedRoute
     let api: DestinationAPI
-    @State private var expanded = false
-
+    var cursor: RouteDetailCursor? = nil
     var body: some View {
-        let points = Self.ordered(route.waypoints ?? [])
-        let album = TrailPhotoStop.album(route)
-        if !album.isEmpty && !route.blockedForImageRead(api) {
-            TrailPhotoSection(api: api, route: route, album: album)
-        }
-        if !points.isEmpty {
-            DisclosureGroup(L10n.ui("沿途标记（{1}）", "\(points.count)"), isExpanded: $expanded) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(points) { point in
-                        HStack(alignment: .top, spacing: 14) {
-                            Circle().strokeBorder(HikingDiscoveryStyle.forest, lineWidth: 3)
-                                .frame(width: 12, height: 12).padding(.top, 5)
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    if let meters = point.distanceFromStartM, point.mileage != nil {
-                                        Text(String(format: "%.1f km", meters / 1000))
-                                            .font(.subheadline.monospacedDigit()).foregroundStyle(HikingDiscoveryStyle.forest)
-                                    }
-                                    Text(point.name).font(.headline)
-                                }.accessibilityElement(children: .combine)
-                                if let note = point.description, !note.isEmpty {
-                                    Text(note).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                            }.padding(.bottom, 18)
-                        }
-                        .background(alignment: .topLeading) {
-                            if point.id != points.last?.id {
-                                Rectangle().fill(HikingDiscoveryStyle.forest.opacity(0.28))
-                                    .frame(width: 1).padding(.leading, 5.5).padding(.top, 17).padding(.bottom, -5)
-                            }
-                        }
-                    }
-                }
-            }.font(.headline)
+        let album = route.blockedForImageRead(api) ? [] : TrailPhotoStop.album(route)
+        let highlights = TrailHighlight.make(route, album: album)
+        if !highlights.isEmpty {
+            TrailPhotoSection(api: api, route: route, album: album, highlights: highlights, cursor: cursor)
+                .id(TrailLinkScope(server: api.baseURL, account: api.accountID, version: route.versionId))
         }
     }
 
@@ -50,6 +21,48 @@ struct HikingRoutePublicContent: View {
             return point.mileage == nil ? .greatestFiniteMagnitude : point.distanceFromStartM ?? 0
         }
         return points.sorted { rank($0) < rank($1) }
+    }
+}
+
+struct TrailPointSheet: ViewModifier {
+    let route: HikingPublishedRoute
+    let api: DestinationAPI
+    @Binding var selected: HikingOfflineWaypoints.Waypoint?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $selected) { point in
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(TrailHighlight.title(point)).font(.title2.bold())
+                            HStack {
+                                if let mileage = point.mileage { Text(mileage) }
+                                if let height = route.altitude(atMileage: point.distanceFromStartM) {
+                                    Label(String(format: "%.0f m", height), systemImage: "mountain.2")
+                                }
+                            }.font(.subheadline).foregroundStyle(HikingDiscoveryStyle.forest)
+                            if let note = point.description, !note.isEmpty { Text(note) }
+                            if let location = point.location {
+                                let center = HikingCoordinates.mapPoint(location)
+                                Map(initialPosition: .region(MKCoordinateRegion(center: center, latitudinalMeters: 800, longitudinalMeters: 800)),
+                                    interactionModes: [.zoom, .pan]) {
+                                    Marker(TrailHighlight.title(point), coordinate: center).tint(HikingDiscoveryStyle.forest)
+                                }.frame(height: 200).clipShape(.rect(cornerRadius: 16))
+                                Text(String(format: "%.6f°, %.6f°", point.lat, point.lon))
+                                    .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                            HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: TrailHighlight.title(point))
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                    }
+                    .navigationTitle(L10n.ui("沿途看点")).navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(L10n.ui("关闭")) { selected = nil }
+                        }
+                    }
+                }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+            }
     }
 }
 
@@ -118,6 +131,66 @@ struct HikingRoutePhotoStrip: View {
     }
 }
 
+private struct TrailLinkScope: Hashable {
+    let server: URL
+    let account: Int64?
+    let version: String
+}
+
+/// One visible album owns the signatures. Only the image pipeline's network miss path asks for them.
+@MainActor
+final class TrailPhotoLinks {
+    static let batchSize = 20
+    private var cache: [UUID: (link: HikingOfflineFileLink, expires: Date)] = [:]
+    private var pending: [[UUID]: Task<[UUID: HikingOfflineFileLink], Error>] = [:]
+
+    static func batch(_ album: [TrailPhotoStop], at index: Int) -> [UUID] {
+        let start = index / batchSize * batchSize
+        var seen = Set<UUID>()
+        return album.dropFirst(start).prefix(batchSize).map(\.photo.thumbnailFileId).filter { seen.insert($0).inserted }
+    }
+
+    func link(for id: UUID, batch: [UUID], rejecting: URL? = nil,
+              fetch: @escaping @MainActor ([UUID]) async throws -> [HikingOfflineFileLink]) async throws -> HikingOfflineFileLink {
+        try Task.checkCancellation()
+        if let hit = cache[id], hit.expires.timeIntervalSinceNow > 15, hit.link.url != rejecting {
+            return hit.link
+        }
+        let task: Task<[UUID: HikingOfflineFileLink], Error>
+        if let active = pending[batch] {
+            task = active
+        } else {
+            task = Task { @MainActor in
+                defer { pending[batch] = nil }
+                let links = try await fetch(batch)
+                guard links.count == batch.count, Set(links.map(\.fileId)) == Set(batch) else {
+                    throw HikingOfflineRouteError.response
+                }
+                for link in links {
+                    let expiry = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(link.expiresAt))
+                        ?? (try? Date.ISO8601FormatStyle().parse(link.expiresAt))
+                    if let expiry { cache[link.fileId] = (link, expiry) }
+                }
+                return Dictionary(uniqueKeysWithValues: links.map { ($0.fileId, $0) })
+            }
+            pending[batch] = task
+        }
+        let links = try await task.value
+        try Task.checkCancellation()
+        guard let link = links[id] else { throw HikingOfflineRouteError.response }
+        return link
+    }
+}
+
+struct TrailPhotoRequest {
+    let links: TrailPhotoLinks
+    let batch: [UUID]
+    let inWindow: Bool
+    let deferMiss: Bool
+    let selected: Bool
+    let display: (UIImage) -> Void
+}
+
 extension HikingPublishedRoute {
     func blockedForImageRead(_ api: DestinationAPI) -> Bool {
         guard let routeID = UUID(uuidString: id) else { return true }
@@ -132,18 +205,29 @@ extension HikingPublishedRoute {
     }
 
     fileprivate func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
-                  prefetch: Bool = false, deferMiss: Bool = false) -> HikingImagePipeline.Resource {
+                  prefetch: Bool = false, deferMiss: Bool = false,
+                  links: TrailPhotoLinks? = nil, batch: [UUID] = []) -> HikingImagePipeline.Resource {
         let key = publicImageKey(server: api.baseURL, file: fileID, large: large)
         let limit = large ? 16_000_000 : 4_000_000
         var resource = HikingImagePipeline.Resource(key: key, limit: limit, lifetime: 7 * 86_400, persist: true) { _ in
             // Skip fleeting intermediate selections without delaying memory/disk hits or the opening page.
             if deferMiss { try await Task.sleep(for: .milliseconds(120)) }
+            var rejected: URL?
             for attempt in 0...1 {
                 guard !blockedForImageRead(api) else { throw CancellationError() }
-                let links = try await api.offlineFileLinks(versionID: versionId, fileIDs: [fileID])
+                let link: HikingOfflineFileLink
+                if let links {
+                    link = try await links.link(for: fileID, batch: batch, rejecting: rejected) { ids in
+                        try await api.offlineFileLinks(versionID: versionId, fileIDs: ids)
+                    }
+                } else {
+                    let result = try await api.offlineFileLinks(versionID: versionId, fileIDs: [fileID])
+                    guard result.count == 1, let first = result.first else { throw HikingOfflineRouteError.response }
+                    link = first
+                }
                 try Task.checkCancellation()
-                guard links.count == 1, let link = links.first, link.fileId == fileID,
-                      (1...limit).contains(link.size) else { throw HikingOfflineRouteError.response }
+                guard link.fileId == fileID, (1...limit).contains(link.size),
+                      !blockedForImageRead(api) else { throw HikingOfflineRouteError.response }
                 var request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
                 request.timeoutInterval = 20
                 if prefetch {
@@ -152,7 +236,10 @@ extension HikingPublishedRoute {
                     request.allowsConstrainedNetworkAccess = false
                 }
                 let response = try await HikingImageTransfer.get(request, limit: link.size)
-                if attempt == 0 && [401,403].contains(response.http.statusCode) { continue }
+                if attempt == 0 && [401,403].contains(response.http.statusCode) {
+                    rejected = link.url
+                    continue
+                }
                 try HikingOSSFiles.check(response.http)
                 guard response.http.statusCode == 200, response.bytes.count == link.size,
                       !blockedForImageRead(api) else { throw HikingOfflineRouteError.response }
@@ -200,6 +287,7 @@ struct HikingRoutePublicThumbnail: View {
 
     var showsLoadingStatus = true
     var localURL: URL?
+    var trail: TrailPhotoRequest? = nil
 
     @State private var image: UIImage?
     @State private var failed = false
@@ -222,7 +310,14 @@ struct HikingRoutePublicThumbnail: View {
             if showsLoadingStatus { Rectangle().fill(.quaternary) }
         }
         .clipShape(.rect(cornerRadius: showsLoadingStatus ? 8 : 0))
-        .task(id: identity) { await load() }
+        .task(id: trail?.inWindow == false ? nil : identity) {
+            if trail?.inWindow != false { await load() }
+        }
+        .onChange(of: trail?.selected == true && loadedThumbnail == identity, initial: true) {
+            if let trail, trail.selected, loadedThumbnail == identity, let image, !route.blockedForImageRead(api) {
+                trail.display(image)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { event in
             guard let id = event.object as? UUID, id == UUID(uuidString: route.id) || id == UUID(uuidString: route.versionId) else { return }
             image = nil
@@ -258,7 +353,9 @@ struct HikingRoutePublicThumbnail: View {
             if let localURL, let local = await HikingImageDecoder.shared.image(at: localURL, pixels: pixels) {
                 thumbnail = local
             } else {
-                thumbnail = try await HikingImagePipeline.shared.image(route.resource(api, id: fileID, large: usesDisplay), pixels: pixels)
+                let resource = route.resource(api, id: fileID, large: usesDisplay, deferMiss: trail?.deferMiss ?? false,
+                                              links: trail?.links, batch: trail?.batch ?? [])
+                thumbnail = try await HikingImagePipeline.shared.image(resource, pixels: pixels)
             }
             try Task.checkCancellation()
             guard !route.blockedForImageRead(api) else { return }

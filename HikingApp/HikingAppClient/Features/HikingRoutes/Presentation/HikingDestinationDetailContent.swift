@@ -18,8 +18,11 @@ struct HikingDestinationDetailContent: View {
     let retryDetail: () -> Void
     let retryRoutes: () -> Void
 
+    var homeGallery: HomePlaceGallery? = nil
     var sampleVisits: [PlazaVisit]? = nil
     var openSample = false
+    var selectedDate: Binding<Date?>?
+    var onCreate: (() -> Void)?
     @State private var weather = HikingRouteWeather()
     @State private var more = false
     @State private var compact = false
@@ -30,16 +33,21 @@ struct HikingDestinationDetailContent: View {
             let photoHeight = max(top + 115, min(340, container.size.width * 0.67))
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    DestinationPlazaHeader(destination:destination,region:region,routes:sampleVisits == nil ? routes : Array(routes.prefix(3)),relation:relation,
-                                           height:photoHeight,selectRoute:selectRoute,showInfo:{ more = true })
+                    DestinationPlazaHeader(api: api, destination: destination, region: region,
+                                           routes: routes, height: photoHeight, showInfo:{ more = true },
+                                           homeGallery: homeGallery, page: homeGallery?.page ?? 0)
                     if let cachedAt { HikingBrowseCacheNotice(date: cachedAt).padding([.horizontal, .bottom], 20) }
                     if let detailError { failure(detailError, retry: retryDetail) }
                     PlazaWindow(api:api,place:.init(id:destination.id,name:destination.name),routes:routes,
-                                selectRoute:selectRoute,sample:sampleVisits,startExpanded:openSample)
+                                selectRoute:selectRoute,sample:sampleVisits,startExpanded:openSample,
+                                selectedDate: selectedDate, onCreate: onCreate, overview:{ EmptyView() })
                         .id("\(destination.id)-\(api.accountID ?? 0)")
                     routeSection
                     if let center = destination.center {
-                        Divider()
+                        Divider().padding(.horizontal, 18)
+                        Text(L10n.ui("天气预报"))
+                            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal, 18).padding(.top, 22)
                         HikingRouteWeatherCard(weather:weather,atPlace:true,samplePlace:sampleVisits != nil)
                             .padding(18).task(id:"\(destination.id)-\(weather.retry)") {
                                 if sampleVisits == nil { await weather.load(center) }
@@ -99,10 +107,11 @@ struct HikingDestinationDetailContent: View {
     private var routeSection: some View {
 
         if let cachedRoutes { HikingBrowseCacheNotice(date: cachedRoutes).padding(.horizontal, 20) }
-        if loading {
+        if loading && routes.isEmpty {
             ProgressView(L10n.ui("正在加载线路")).padding(24).frame(maxWidth: .infinity)
         } else if let routeError {
             failure(routeError, retry: retryRoutes)
+            areaMap
         } else if routes.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L10n.ui("徒步线路")).font(.title.bold())
@@ -111,10 +120,18 @@ struct HikingDestinationDetailContent: View {
                     Button(L10n.ui("查看附近起点")) { showAll(.init(), true) }
                 }
             }.padding(20)
+            areaMap
         } else {
             HikingDestinationRoutesSection(api: api, destination: destination, routes: routes,
                                            selectRoute: selectRoute, showAll: { showAll($0, false) }, sample:sampleVisits != nil)
         }
+    }
+
+    private var areaMap: some View {
+        HikingChatEntry(destinationID: destination.id,
+                        map: DestinationMapContext(destination: destination, routes: [],
+                                                   selectRoute: selectRoute, previewPage: 0))
+            .padding(.horizontal, 10)
     }
 
     private func failure(_ message: String, retry: @escaping () -> Void) -> some View {
@@ -126,33 +143,61 @@ struct HikingDestinationDetailContent: View {
 }
 
 private struct DestinationPlazaHeader: View {
+    let api: DestinationAPI
     let destination: HikingDestination
     let region: String?
     let routes: [HikingPublishedRoute]
-    let relation: PlaceRelation
     let height: CGFloat
-    let selectRoute: ((HikingPublishedRoute) -> Void)?
     let showInfo: () -> Void
+    let homeGallery: HomePlaceGallery?
     @State private var gallery = false
     @State private var photo = 0
+    @State var page: Int? = 0
+    @State private var selected: HikingRoutePhotoStrip.Photo?
     @Namespace private var transition
 
     var body: some View {
         VStack(spacing:0) {
-            ZStack(alignment:.bottomTrailing) {
-                HikingChatEntry(destinationID:destination.id,
-                    map:DestinationMapContext(destination:destination,routes:routes,
-                                              selectRoute:selectRoute,relation:relation,heroHeight:height))
-                if let url = destination.galleryPhotos.first {
-                    Button { gallery = true } label: {
-                        DestinationPhoto(url:url).frame(width:85,height:70)
-                            .clipShape(.rect(cornerRadius:15))
-                            .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(.white,lineWidth:2))
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.ui("地点相册"))
-                        .matchedTransitionSource(id:0,in:transition)
-                        .padding(.trailing,14).padding(.bottom,32)
+            let photos = homeGallery?.photos ?? HomePlacePhoto.gallery(place: destination, routes: routes + (destination.previewRoutes ?? []))
+            GeometryReader { proxy in
+                if photos.isEmpty {
+                    DestinationPhoto(url: nil, isCover: true)
+                } else {
+                    HomePhotoPages(count: photos.count, page: $page, syncPreview: true) { index in
+                        switch photos[index] {
+                        case .place(let url):
+                            Button {
+                                photo = index
+                                gallery = true
+                            } label: {
+                                DestinationPhoto(url: url, isCover: true)
+                                    .frame(width: proxy.size.width, height: height)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L10n.ui("地点相册"))
+                        case .route(let route, let file):
+                            Button { selected = file } label: {
+                                HikingRoutePublicThumbnail.homeDisplay(api: api, route: route, photo: file, size: proxy.size)
+                                    .frame(width: proxy.size.width, height: height)
+                                    .clipped().contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(route.title)
+                            .matchedTransitionSource(id: file.id, in: transition)
+                            .modifier(RoutePhotoPreview(api: api, route: route, photos: [file], title: route.title,
+                                                        photoTransition: transition, selection: Binding(
+                                                            get: { selected?.id == file.id ? selected : nil },
+                                                            set: { selected = $0 })))
+                        }
+                    }
+                    .matchedTransitionSource(id: 0, in: transition)
+                    .accessibilityIdentifier("place.photos")
                 }
             }
+            .frame(height: height)
+            .clipped()
+            .padding(.bottom, 20)
             HStack {
                 VStack(alignment:.leading,spacing:4) {
                     Button(action:showInfo) {
@@ -177,8 +222,9 @@ private struct DestinationPlazaHeader: View {
             .background(.background,in:UnevenRoundedRectangle(topLeadingRadius:24,topTrailingRadius:24))
             .padding(.top,-20)
         }
+        .onChange(of: photo) { page = photo }
         .imagePreviewPresentation(isPresented:$gallery,in:transition) {
-            DestinationGallery(destination:destination,selection:$photo)
+            DestinationGallery(destination: homeGallery?.source ?? destination, selection: $photo)
         }
     }
 }

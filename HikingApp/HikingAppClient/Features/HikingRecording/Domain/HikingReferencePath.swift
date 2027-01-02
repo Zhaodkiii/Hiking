@@ -142,6 +142,13 @@ struct HikingReferencePath {
         return (closest, ambiguous)
     }
 
+    // Published marker mileage includes preceding segments, excluding gaps.
+    func waypointMileage(at coordinate: CLLocationCoordinate2D) -> Double? {
+        let result = match(coordinate, tolerance: 5)
+        guard !result.ambiguous, let hit = result.closest else { return nil }
+        return (0..<hit.segment).reduce(hit.along) { $0 + (lengths[$1] ?? 0) }
+    }
+
     func isAmbiguous(at fix: CLLocation) -> Bool {
         match(fix.coordinate, tolerance: max(5, fix.horizontalAccuracy)).ambiguous
     }

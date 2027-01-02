@@ -77,6 +77,7 @@ final class NoticeSession {
     @ObservationIgnored private var repeatFlush = false
     @ObservationIgnored private var dirty = false
     @ObservationIgnored var refreshingPreferences = false
+    @ObservationIgnored var preferenceWindow = RefreshWindow(seconds: 1800)
     @ObservationIgnored private var badgeTask: Task<Void, Never>?
     @ObservationIgnored private var readBadgeTask: Task<Void, Never>?
     @ObservationIgnored private var readWatermarks: [String: Int64] = [:]
@@ -156,13 +157,14 @@ final class NoticeSession {
         hasOlder = pageLimit < 2000 && (!more.text.isEmpty || page.count == pageLimit)
     }
 
-    func refresh(force: Bool = false, older: Bool = false) async {
+    func refresh(force: Bool = false, older: Bool = false, retainedConnection: Bool = false) async {
         guard alive, online, restored else { return }
         guard !syncing else {
             dirty = dirty || force
             return
         }
-        if countersConfirmed && !force && !older && !failed && Date.now.timeIntervalSince(verified ?? .distantPast) < 3 { return }
+        let age = Date.now.timeIntervalSince(verified ?? .distantPast)
+        if countersConfirmed && !force && !older && !failed && age >= 0 && age < (retainedConnection ? 30 : 3) { return }
         syncing = true
         defer {
             syncing = false

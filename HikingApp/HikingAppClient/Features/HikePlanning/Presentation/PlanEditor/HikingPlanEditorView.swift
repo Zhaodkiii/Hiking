@@ -10,19 +10,20 @@ struct HikingPlanEditorView: View {
     var initialDay: Date?
     var presentedAsSheet = false
     var onPublished: ((HikingPlan) -> Void)?
+    var routeRegistration: ((Date) -> Void)? = nil
     var importGuestDraft = false
 
     @Environment(\.hikingPlanningActions) private var actions
 
     var body: some View {
         let current = actions.api ?? api
-        if editing != nil, current.accountID != api.accountID {
+        if editing != nil || routeRegistration != nil, current.accountID != api.accountID {
             ContentUnavailableView(L10n.ui("请重新打开计划"), systemImage: "person.crop.circle")
         } else {
             HikingPlanEditor(api: current, editing: editing, initialRoute: initialRoute,
                              initialDestination: initialDestination,
                              initialPlace: initialPlace, initialDay: initialDay, presentedAsSheet: presentedAsSheet, onPublished: onPublished,
-                             importGuestDraft: importGuestDraft)
+                             routeRegistration: routeRegistration, importGuestDraft: importGuestDraft)
                 .id(current.accountID)
         }
     }
@@ -37,6 +38,7 @@ private struct HikingPlanEditor: View {
     var initialDay: Date?
     var presentedAsSheet = false
     var onPublished: ((HikingPlan) -> Void)?
+    var routeRegistration: ((Date) -> Void)? = nil
     let importGuestDraft: Bool
 
     private var quickCreate: Bool { editing == nil && draft.fields.visibility != .privatePlan }
@@ -85,10 +87,20 @@ private struct HikingPlanEditor: View {
 
     var body: some View {
         Group {
-            if !loaded {
+            if !loaded && routeRegistration == nil {
                 ProgressView(L10n.ui("正在读取计划草稿…"))
             } else if let result {
                 finished(result)
+            } else if let routeRegistration, let destination = initialPlace {
+                RouteOutingComposer(api: api, route: initialRoute ?? chosenRoute, place: destination, fields: $draft.fields,
+                    day: departureDate, expanded: $moreSettings, pending: draft.pending != nil, busy: busy,
+                    message: (issues + [problem, saveProblem, status].compactMap { $0 }).joined(separator: "\n"),
+                    conflict: conflict, retry: { Task { await fetchLatest() } },
+                    publish: proceed, registered: routeRegistration,
+                    chooseRoute: initialRoute == nil ? { showingSheet = .routes } : nil,
+                    clearRoute: { chosenRoute = nil; draft.fields.clearRoute() })
+                    .disabled(!loaded)
+                    .opacity(loaded ? 1 : 0)
             } else {
                 form
             }
@@ -96,7 +108,7 @@ private struct HikingPlanEditor: View {
         .tint(HikingHomeColor.ink)
         .navigationTitle(quickCreate ? L10n.ui("发起队伍") : (editing == nil ? L10n.ui("发起计划") : L10n.ui("编辑计划")))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.visible, for: .navigationBar)
+        .toolbarVisibility(routeRegistration == nil ? .visible : .hidden, for: .navigationBar)
         .interactiveDismissDisabled(busy)
         .toolbar {
             if presentedAsSheet {
@@ -105,7 +117,8 @@ private struct HikingPlanEditor: View {
                 }
             }
         }
-        .task(id: api.accountID) { load() }
+        // Keep the compact sheet mounted from its first layout. Draft reads are local and synchronous.
+        .onAppear { if !loaded { load() } }
         .onChange(of: draft.fields) { _, _ in
             if loaded && result == nil { persist() }
         }
@@ -690,7 +703,7 @@ private struct HikingPlanEditor: View {
             calendar.timeZone = draft.fields.timeZone
             let offset = calendar.dateComponents([.day], from: calendar.startOfDay(for: start),
                                                   to: calendar.startOfDay(for: day)).day ?? 0
-            if !customSchedule {
+            if !customSchedule && routeRegistration == nil {
                 draft.fields.setSchedule(day: day)
             } else {
                 for key in [\HikingPlanDraft.Fields.startsAt, \.meetAt, \.endsEta, \.signupEndsAt] {
@@ -720,7 +733,9 @@ private struct HikingPlanEditor: View {
     private var isDraft: Bool { basePlan == nil || basePlan?.lifecycle == "draft" }
     private var pastStart: Bool { (basePlan?.startsAt ?? .distantFuture) < .now }
     private var store: HikingPlanDraftStore {
-        HikingPlanDraftStore(baseURL: api.baseURL, accountID: api.accountID, planID: editing?.id)
+        HikingPlanDraftStore(baseURL: api.baseURL, accountID: api.accountID, planID: editing?.id,
+                             routeVersionID: routeRegistration == nil ? nil : initialRoute?.versionId,
+                             destinationID: routeRegistration != nil && initialRoute == nil ? initialPlace?.id : nil)
     }
 
     private func load() {
@@ -764,7 +779,8 @@ private struct HikingPlanEditor: View {
                     }
                 }
             }
-            if let saved {
+            if let saved, routeRegistration == nil || ((initialRoute == nil || saved.fields.routeVersionID == initialRoute?.versionId) &&
+                saved.fields.destinationID == initialPlace?.id) {
                 draft = saved
                 if chosenRoute?.versionId != draft.fields.routeVersionID { chosenRoute = nil }
                 if place?.id != draft.fields.destinationID { place = nil }
@@ -782,6 +798,9 @@ private struct HikingPlanEditor: View {
                 customSchedule = false
                 status = L10n.ui("草稿时间已失效，已重新安排，请核对出发日期。")
             }
+        }
+        if routeRegistration != nil, restored, draft.pending == nil, let initialDay {
+            departureDate.wrappedValue = initialDay
         }
         loaded = true
         if let id = draft.fields.routeVersionID, chosenRoute == nil {

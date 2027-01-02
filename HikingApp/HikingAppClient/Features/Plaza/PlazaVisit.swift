@@ -57,7 +57,7 @@ struct PlazaVisit: Identifiable {
     }
 }
 
-struct PlazaWindow: View {
+struct PlazaWindow<Overview: View>: View {
     let api: DestinationAPI
     let place: OutingPlace
     let routes: [HikingPublishedRoute]
@@ -67,6 +67,8 @@ struct PlazaWindow: View {
     // A route header and the destination window share the same scene and calendar.
     var routeVersion: String?
     var selectedDate: Binding<Date?>?
+    var onCreate: (() -> Void)?
+    @ViewBuilder var overview: () -> Overview
     private var header: Bool { routeVersion != nil }
     private var timeline: Bool {
         guard !header, !startExpanded else { return false }
@@ -103,63 +105,64 @@ struct PlazaWindow: View {
     @State private var loading = true
     @State private var error: String?
     @State private var refresh = 0
+    @State private var lifecycle = AppRefreshLifecycle()
+    @State private var loadedRange: DateInterval?
     @Environment(\.scenePhase) private var phase
 
     @Environment(\.hikingPlanningActions) private var planning
 
     private var emptyTimeline: Bool {
-        timeline && !loading && error == nil && visits.isEmpty
+        !loading && error == nil && visits.isEmpty
     }
 
     private func createOuting() {
-        if sample != nil { feedback.info(L10n.ui("在正式地点页可以登记单人出行或发起队伍。"), title: L10n.ui("本地演示"), source: "plaza.visit") } else { roster = true }
+        if sample != nil { feedback.info(L10n.ui("在正式地点页可以登记单人出行或发起队伍。"), title: L10n.ui("本地演示"), source: "plaza.visit"); return }
+        if api.accountID == nil { planning.signIn() } else { onCreate?() }
+    }
+
+    private var createButton: some View {
+        Button(action: createOuting) {
+            Label(L10n.ui("约伴"), systemImage: "plus").font(.subheadline.bold())
+                .padding(.horizontal, 14).frame(minHeight: 34)
+                .foregroundStyle(Color.outingGreen)
+                .background(Color.green.opacity(0.16), in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("place.create")
     }
 
     var body: some View {
         VStack(spacing: 10) {
-            if !header {
+            if !header && !timeline {
                 HStack {
-                    Text(timeline ? L10n.ui("找同行") : (place.name.contains("湖") ? L10n.ui("湖畔小广场") : L10n.ui("徒步小广场"))).font(.title.bold())
+                    Text(place.name.contains("湖") ? L10n.ui("湖畔小广场") : L10n.ui("徒步小广场")).font(.title.bold())
                     Spacer()
-                    if emptyTimeline {
-                        dateButton
-                    } else {
-                        Button(action: createOuting) {
-                            Label(L10n.ui("约伴"),systemImage:"plus").font(.headline)
-                                .padding(.horizontal,16).frame(height:34)
-                                .foregroundStyle(Color.outingGreen)
-                                .background(Color.green.opacity(0.16),in:Capsule()).frame(minHeight:44)
-                        }.buttonStyle(.plain).accessibilityIdentifier("place.create")
-                    }
-                }
-                .padding(.horizontal,11)
-            }
-            if emptyTimeline {
-                EmptyTrailInvitation(guest: api.accountID == nil, look: TrailLook.cached(api)) {
-                    if api.accountID == nil && sample == nil { planning.signIn() }
-                    else { createOuting() }
+                    createButton
                 }
                 .padding(.horizontal, 11)
-            } else if timeline {
-                PlazaTimeline(visits: visits, loading: loading, error: error, guest: api.accountID == nil,
-                              retry: { refresh += 1 }, dateControl: { dateButton }) { visit in
-                    PlazaExploration(api: api, place: place, routes: routes, selectRoute: selectRoute,
-                                     visits: visits, page: $page, focus: $focus, sample: sample != nil,
-                                     dateControl: { EmptyView() }, reload: { refresh += 1 }, timelineVisit: visit)
-                }
-            } else {
-                gamePreview
+            }
+            if !timeline { gamePreview }
+            if header { overview() }
+            if header || timeline {
+                outings
+                    .padding(.horizontal, header ? 6 : 0)
+                    .padding(.bottom, header ? 14 : 0)
             }
         }
         .padding(.horizontal,header ? 0 : 6).padding(.top,header ? 0 : 12).padding(.bottom,header ? 0 : 14)
-        .task(id:"\(day?.timeIntervalSince1970 ?? 0):\(refresh):\(place.id):\(api.accountID ?? 0)") { await load() }
+        .onChange(of: phase, initial: true) { _, phase in lifecycle.update(phase) }
+        .task(id: "\(day?.timeIntervalSince1970 ?? 0):\(refresh):\(place.id):\(api.accountID ?? 0):\(lifecycle.active):\(PlazaCalendar.shared.revision)") {
+            guard lifecycle.active else { return }
+            await load()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .trailLookSaved)) { event in
             if event.object as? String == TrailLook.key(api) { refresh += 1 }
         }
-        .onChange(of: phase) { _,v in if v == .active { refresh += 1 } }
         .sheet(isPresented:$roster,onDismiss:{ refresh += 1 }) {
             NavigationStack {
-                if let day {
+                if header, let route = routes.first(where: { $0.versionId == routeVersion }) {
+                    let date = day ?? OutingClock.today
+                    OutingRoster(api: api, place: place, day: date, initialRoute: route) { self.day = $0 }.id(date)
+                } else if let day {
                     OutingRoster(api:api,place:place,day:day) { self.day = $0 }.id(day)
                 } else {
                     ScrollView { OutingCalendar(api:api,place:place) }
@@ -168,11 +171,31 @@ struct PlazaWindow: View {
             }
         }
         .sheet(isPresented:Binding(get:{ calendar && !full },set:{calendar = $0})) { datePicker }
-        .fullScreenCover(isPresented:$full,onDismiss:{ focus = nil; refresh += 1 }) {
+        .fullScreenCover(isPresented:$full,onDismiss: {
+            if header { day = nil }
+            focus = nil
+            refresh += 1
+        }) {
             PlazaExploration(api:api,place:place,routes:routes,selectRoute:selectRoute,
                              visits:visits,page:$page,focus:$focus,sample:sample != nil,
                              dateControl: { dateButton },reload:{ refresh += 1 },parentVersion:routeVersion)
                 .sheet(isPresented:$calendar) { datePicker }
+        }
+    }
+
+    @ViewBuilder private var outings: some View {
+        if emptyTimeline {
+            EmptyTrailInvitation(guest: api.accountID == nil, look: TrailLook.cached(api), showTitle: !header) {
+                createOuting()
+            }
+            .padding(.horizontal, 11)
+        } else {
+            PlazaTimeline(visits: visits, loading: loading, error: error, guest: api.accountID == nil,
+                          retry: { refresh += 1 }, create: { createButton }) { visit in
+                PlazaExploration(api: api, place: place, routes: routes, selectRoute: selectRoute,
+                                 visits: visits, page: $page, focus: $focus, sample: sample != nil,
+                                 dateControl: { EmptyView() }, reload: { refresh += 1 }, parentVersion: routeVersion, timelineVisit: visit)
+            }
         }
     }
 
@@ -185,41 +208,47 @@ struct PlazaWindow: View {
             VStack {
                 if header { Spacer() }
                 HStack {
-                    dateButton
+                    if !header { dateButton }
                     Spacer()
                     Button { focus = nil; full = true } label: {
                         Image(systemName:"arrow.up.left.and.arrow.down.right").bold()
                             .frame(width:36,height:36).background(.regularMaterial,in:Circle()).frame(width:44,height:44)
                     }.accessibilityLabel(L10n.ui("全屏广场")).accessibilityIdentifier("plaza.expand")
                 }
-                if !header { Spacer() }
-                if loading { ProgressView().padding().background(.regularMaterial,in:Circle()) }
-                else if let error {
-                    Button(error + L10n.ui(" · 重试")) { refresh += 1 }.font(.footnote)
-                        .padding(10).background(.regularMaterial,in:Capsule())
-                } else if visits.isEmpty {
-                    Text(api.accountID == nil ? L10n.ui("暂无公开队伍 · 登录查看单人") : L10n.ui("还没有公开约伴"))
-                        .font(.subheadline).padding(10).background(.regularMaterial,in:Capsule())
+                if !header {
+                    Spacer()
+                    if loading { ProgressView().padding().background(.regularMaterial,in:Circle()) }
+                    else if let error {
+                        Button(error + L10n.ui(" · 重试")) { refresh += 1 }.font(.footnote)
+                            .padding(10).background(.regularMaterial,in:Capsule())
+                    } else if visits.isEmpty {
+                        Text(api.accountID == nil ? L10n.ui("暂无公开队伍 · 登录查看单人") : L10n.ui("还没有公开约伴"))
+                            .font(.subheadline).padding(10).background(.regularMaterial,in:Capsule())
+                    }
                 }
             }.padding(10).padding(.bottom, header ? 20 : 0)
         }
         .foregroundStyle(.primary)
         .tint(.primary)
-        .aspectRatio(header ? 1.18 : 1.62,contentMode:.fit).clipShape(.rect(cornerRadius:header ? 0 : 22))
+        .aspectRatio(header ? 1.50 : 1.62,contentMode:.fit).clipShape(.rect(cornerRadius:header ? 0 : 22))
     }
 
     private var dateButton: some View {
         Menu {
-            Button(L10n.ui("未来 7 天")) { day = nil }
+            Button(header ? L10n.ui("未来30天") : L10n.ui("未来 7 天")) { day = nil }
             Button(L10n.ui("今天")) { day = OutingClock.today }
             Button(L10n.ui("指定日期…")) {
                 pickerDate = day ?? OutingClock.today
                 calendar = true
             }
+            if sample == nil {
+                Divider()
+                Button(L10n.ui("查看同行")) { roster = true }
+            }
         } label: {
             HStack(spacing:6) {
                 Image(systemName:"calendar")
-                Text(day.map(OutingClock.label.string(from:)) ?? L10n.ui("未来7天"))
+                Text(day.map(OutingClock.label.string(from:)) ?? (header ? L10n.ui("未来30天") : L10n.ui("未来7天")))
                 Image(systemName:"chevron.down").font(.caption.bold())
             }
                 .font(.subheadline.bold()).padding(.horizontal,12).frame(height:35)
@@ -237,15 +266,16 @@ struct PlazaWindow: View {
 
     private func load() async {
         let start = day ?? OutingClock.today
-        let count = day == nil ? 7 : 1
-        loading = true
+        let count = day == nil ? (header ? 30 : 7) : 1
+        let range = DateInterval(start: start, end: OutingClock.add(count, to: start))
+        loading = loadedRange != range || error != nil
         error = nil
         do {
             let fresh: [PlazaVisit]
             if let sample {
                 fresh = sample.filter { $0.date >= start && $0.date < OutingClock.add(count,to:start) }
             } else {
-                let result = try await api.outingCalendar(place,start,days:count,plaza:true)
+                let result = try await PlazaCalendar.shared.calendar(api: api, place: place, start: start, days: count)
                 try Task.checkCancellation()
                 fresh = PlazaVisit.entries(result,start:start,mine:TrailLook.cached(api),
                                            preferLocal:TrailLook.preferredLocal(api))
@@ -254,9 +284,10 @@ struct PlazaWindow: View {
             let filtered = fresh.filter { routeVersion == nil || $0.routeID == routeVersion }
             if visits.map(\.id) != filtered.map(\.id) { focus = nil; page = 0 }
             visits = filtered
+            loadedRange = range
             if startExpanded && !hasOpened { hasOpened = true; full = true }
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled || error is CancellationError { return }
             focus = nil
             visits = []
             self.error = L10n.ui("约伴加载失败")

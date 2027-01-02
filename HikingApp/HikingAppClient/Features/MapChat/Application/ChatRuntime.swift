@@ -156,6 +156,14 @@ final class ChatRuntime {
     private(set) var pending: [String: String] = [:]
     private(set) var hasEarlier = false
     private(set) var connected = false
+    private(set) var realtimeSuspended = false
+    private(set) var connectionDelayed = false
+    @ObservationIgnored private var warning: Task<Void, Never>?
+    @ObservationIgnored private var suspension: Task<Void, Never>?
+    @ObservationIgnored private var backgroundDeadline: ContinuousClock.Instant?
+    @ObservationIgnored private var interrupted = false
+    @ObservationIgnored private var verifiedPrivateRevision: String?
+    @ObservationIgnored private var privateWindow = RefreshWindow(seconds: 300)
     private(set) var disabled = false
     @ObservationIgnored private var refreshingInbox: Task<Void, Error>?
     @ObservationIgnored private var lastInboxSync: Date?
@@ -386,25 +394,79 @@ final class ChatRuntime {
         return try await read.value
     }
 
+    // The grace period covers read-only transports only. Stop location
+    // publication immediately, even if iOS suspends our deadline task.
+    func enterBackground(grace: Duration = .seconds(5)) {
+        publicShare?.stop()
+        guard foreground, backgroundDeadline == nil else { return }
+        api.availability.backgrounded = true
+        for feed in api.availability.sockets.allObjects { feed.cancelProbe() }
+        let deadline = ContinuousClock.now.advanced(by: grace)
+        backgroundDeadline = deadline
+        suspension = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard let self, backgroundDeadline == deadline else { return }
+            stop()
+        }
+    }
+
+    @discardableResult
+    func resumeConnections() -> Bool {
+        guard let deadline = backgroundDeadline else { return false }
+        if ContinuousClock.now >= deadline {
+            stop()
+            return false
+        }
+        suspension?.cancel()
+        suspension = nil
+        backgroundDeadline = nil
+        api.availability.backgrounded = false
+        guard !imageOffline, !disabled, !retired else { return false }
+        for feed in api.availability.sockets.allObjects { feed.checkAfterResume() }
+        return connected
+    }
+
+    private func updateConnection(_ ready: Bool) {
+        connected = ready
+        if ready {
+            warning?.cancel()
+            warning = nil
+            connectionDelayed = false
+        } else if warning == nil && !connectionDelayed {
+            warning = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, !connected else { return }
+                connectionDelayed = true
+                warning = nil
+            }
+        }
+    }
+
     func start(localOnly: Bool = false) async {
         guard !disabled else { return }
         guard !retired, destinationAPI.accountID != nil else { return }
+        resumeConnections()
+        let wasSuspended = realtimeSuspended
+        realtimeSuspended = false
+        api.availability.backgrounded = false
         let changed = self.localOnly != localOnly
         self.localOnly = localOnly
         api.availability.localOnly = localOnly
+        if wasSuspended || changed { recordingTeam?.updatePositionFeed() }
         if foreground {
             guard changed else { return }
             if localOnly {
                 feedGeneration = UUID()
                 socket?.stop()
                 socket = nil
-                connected = false
+                updateConnection(false)
             } else {
                 await connectivityRestored()
             }
             return
         }
         foreground = true
+        updateConnection(false)
         let epoch = generation
         // Finish any local commits accepted immediately before backgrounding
         // before reading drafts and resuming the persistent outbox.
@@ -439,6 +501,7 @@ final class ChatRuntime {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
                 guard let self, generation == epoch else { return }
+                if api.availability.backgrounded { continue }
                 tick += 1
                 if let activeRoom {
                     if !imageOffline && accessExpires <= Date() {
@@ -469,7 +532,19 @@ final class ChatRuntime {
     }
 
     func stop(logout: Bool = false) {
+        suspension?.cancel()
+        suspension = nil
+        backgroundDeadline = nil
+        realtimeSuspended = true
+        api.availability.backgrounded = true
+        for feed in api.availability.sockets.allObjects { feed.stop() }
+        warning?.cancel()
+        warning = nil
+        connectionDelayed = false
+        interrupted = false
+        if logout { verifiedPrivateRevision = nil; privateWindow.invalidate() }
         if logout || disabled { recordingTeam?.close() }
+        else { recordingTeam?.updatePositionFeed() }
         if logout { imageMonitor.cancel(); ChatDiagnostics.shared.clear(destinationAPI) }
         for draft in imageDrafts.values {
             draft.cancel()
@@ -1172,7 +1247,7 @@ final class ChatRuntime {
             socket.select(activeRoom, after: String(after))
             return
         }
-        connected = false
+        updateConnection(false)
         let feed = UUID()
         feedGeneration = feed
         let socket = ChatSocket(api: api, room: activeRoom, after: String(after))
@@ -1219,6 +1294,20 @@ final class ChatRuntime {
         await task.value
     }
 
+    // A head is reusable only after a successful delta for this runtime.
+    // Missing hints (older servers), explicit changes and expiry always sync.
+    func verifyPrivateChanges(revision: String?) async {
+        if let revision, revision == verifiedPrivateRevision, privateWindow.remaining() > 0 { return }
+        let epoch = generation
+        verifiedPrivateRevision = nil
+        do {
+            try await syncPrivateChanges(epoch: epoch)
+            guard generation == epoch else { return }
+            verifiedPrivateRevision = revision
+            privateWindow.recordSuccess()
+        } catch { /* A failed delta must be retried on the next hint or reconnect. */ }
+    }
+
     private func handle(_ frame: ChatFrame) async {
         let room = activeRoom
         switch frame.type {
@@ -1243,13 +1332,25 @@ final class ChatRuntime {
             }
             if frame.type == "counter.changed" { try? await refreshThreads() }
         case "ready":
-            connected = true
+            let epoch = generation
+            let reconnect = interrupted
+            interrupted = false
+            updateConnection(true)
+            if reconnect, let service = NoticeHub.shared.current,
+               service.account == destinationAPI.accountID {
+                service.changeHint()
+            }
             await flushAvatarStops()
-            try? await syncPrivateChanges(epoch: generation)
-            try? await refreshThreads(ifStale: true)
+            guard generation == epoch else { return }
+            await verifyPrivateChanges(revision: frame.privateRevision)
+            guard generation == epoch else { return }
+            // A real gap requires a delta even if the preceding sync was recent.
+            try? await refreshThreads(ifStale: !reconnect)
             await resumeJobs()
             try? await flushReads()
-        case "disconnected": connected = false
+        case "disconnected":
+            interrupted = interrupted || connected
+            updateConnection(false)
         case "subscribed", "room.event", "pong":
             if let event = frame.event, event.kind == "message.published", event.message?.attachments?.isEmpty == false {
                 ChatPhotoTiming.mark("socket_received", event.subjectId)
@@ -1259,7 +1360,7 @@ final class ChatRuntime {
             else if let seq = frame.event?.seq, let number = Int64(seq), number <= after { return }
             else if frame.watermark != String(after) { await pull() }
         case "personal.changed":
-            try? await syncPrivateChanges(epoch: generation)
+            await verifyPrivateChanges(revision: nil)
         case "inbox.changed", "services.changed":
             inboxDirty = true
             updateRevision += 1

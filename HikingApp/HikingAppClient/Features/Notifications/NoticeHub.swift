@@ -268,8 +268,8 @@ final class NoticeHub {
         current?.updateRegistration(explicit: current?.explicitPending == true)
     }
 
-    func bind(api: DestinationAPI, session: UserSession?, online: Bool, active: Bool) async {
-        self.active = active
+    func bind(api: DestinationAPI, session: UserSession?, online: Bool, foreground: Bool,
+              retainedConnection: Bool = false) async {
         let request = UUID()
         lifecycle = request
         let generation = await api.tokens.sessionGeneration()
@@ -297,16 +297,16 @@ final class NoticeHub {
         current?.online = online
         await drainMail()
         guard lifecycle == request else { return }
-        if active && online {
+        if foreground && online {
             let transport = NoticeTransport(api: api, generation: generation)
             Task { await flushRevocations(transport) }
         }
         guard let service = current else { return }
-        if active {
+        if foreground {
             await service.inspectPermission()
             if online {
-                Task { await service.refresh() }
-                Task { await service.refreshPreferences() }
+                Task { await service.refresh(retainedConnection: retainedConnection) }
+                Task { await service.refreshPreferences(ifStale: true) }
                 Task { await service.reschedule() }
             }
         } else {
@@ -359,7 +359,10 @@ final class NoticeHub {
 
     func foreground(_ card: NoticeCard) async -> UNNotificationPresentationOptions {
         guard let service = current, service.accepts(card) else { return [] }
-        if !active { return [.banner, .list, .sound, .badge] }
+        if !active {
+            service.changeHint(reminders: true)
+            return [.banner, .list, .sound, .badge]
+        }
         // Do not hold the system completion callback while resolving a cold APNs hint.
         Task { await service.acceptForeground(card) }
         return []
@@ -411,7 +414,7 @@ final class NoticeHub {
             guard let store, !store.isSigningOut, case .signedIn(let active) = store.state else { return false }
             return active.accountID == owner.accountID && active.signedInAt == owner.signedInAt
         }
-        await bind(api: api, session: owner, online: true, active: false)
+        await bind(api: api, session: owner, online: true, foreground: false)
     }
     private var draining = false
     private var moreMail = false

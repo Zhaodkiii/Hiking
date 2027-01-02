@@ -198,20 +198,31 @@ final class TrailTeamSession {
             positions = []
             return
         }
-        guard monitoringEnabled, recording, let current = team, let runtime else { return }
-        locationService.subscribe(api: runtime.api, roomID: current.roomId) { [weak self] page in
-            self?.receivePositions(page)
-        } revoked: { [weak self] in
-            self?.positions = []
-            self?.nextPoll = .distantPast
-            self?.stopSharing()
-        }
+        guard monitoringEnabled, recording, team != nil, runtime != nil else { return }
+        updatePositionFeed()
         nextPoll = Date().addingTimeInterval(5)
         monitoring = Task { [weak self] in
             while !Task.isCancelled, self != nil {
                 self?.tick()
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
+        }
+    }
+
+    // The recording clock and an authorized GPS lease can outlive the UI.
+    // Only the read-only subscription belongs to the socket lifecycle.
+    func updatePositionFeed() {
+        guard visible, monitoringEnabled, recording, let current = team, let runtime,
+              !runtime.realtimeSuspended, !runtime.api.availability.localOnly else {
+            locationService.stop()
+            return
+        }
+        locationService.subscribe(api: runtime.api, roomID: current.roomId) { [weak self] page in
+            self?.receivePositions(page)
+        } revoked: { [weak self] in
+            self?.positions = []
+            self?.nextPoll = .distantPast
+            self?.stopSharing()
         }
     }
 
@@ -267,6 +278,7 @@ final class TrailTeamSession {
         let token = binding
         let body = MapTeamJoinCommand(planId: planID, action: action)
         let result: TrailTeamJoin = try await request { try await api.post("plan-live/join/", body: body) }
+        if action != "status" { PlazaCalendar.shared.invalidate() }
         guard token == binding else { throw CancellationError() }
         return result
     }
@@ -278,6 +290,7 @@ final class TrailTeamSession {
     private func join(_ body: [String: String]) async throws -> TrailTeamJoin {
         let token = binding
         let value: TrailTeamJoin = try await request { try await api.post("plan-live/join/", body: body) }
+        if body["action"] != "status" { PlazaCalendar.shared.invalidate() }
         guard token == binding else { throw CancellationError() }
         return value
     }
@@ -348,6 +361,8 @@ final class TrailTeamSession {
         }
         if current.isLeader && (updated.lifecycle != "active" || ["end", "leave", "extend"].contains(action)) {
             NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
+        } else if updated.memberRevision != current.memberRevision || updated.itineraryRevision != current.itineraryRevision {
+            PlazaCalendar.shared.invalidate()
         }
         guard key == revision, team?.id == current.id else { throw ChatFailure.stale }
         revision = UUID()

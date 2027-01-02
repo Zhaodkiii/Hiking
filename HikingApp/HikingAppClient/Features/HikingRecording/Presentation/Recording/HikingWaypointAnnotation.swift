@@ -1,9 +1,7 @@
 import MapKit
 
 nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
-    var clusterIdentifier: String {
-        waypoint.photoURL == nil ? "hiking-waypoints" : "hiking-waypoint-photos"
-    }
+    static let clusterIdentifier = "hiking-waypoints"
     let waypoint: HikingWaypoint
 
     @MainActor init(_ waypoint: HikingWaypoint, useWGS84: Bool = false) {
@@ -48,7 +46,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
         }
         view.displayPriority = .defaultHigh
         view.canShowCallout = true
-        view.clusteringIdentifier = clusterIdentifier
+        view.clusteringIdentifier = Self.clusterIdentifier
         view.accessibilityLabel = waypoint.title
         let details = UIButton(type: .detailDisclosure)
         details.accessibilityLabel = L10n.ui("查看{1}详情", "\(waypoint.title)")
@@ -67,14 +65,26 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
     @MainActor static func clusterView(_ cluster: MKClusterAnnotation, in map: MKMapView) -> MKAnnotationView? {
         let members = members(of: cluster)
         guard !members.isEmpty else { return nil }
+        let cover = members.last { $0.photoURL != nil }?.photoURL
+        let isPhotoGroup = members.allSatisfy { $0.photoURL != nil }
+        cluster.title = isPhotoGroup ? L10n.ui("{1} 张沿途照片", "\(members.count)") : L10n.ui("{1} 个沿途标记", "\(members.count)")
+        if let cover, !isPhotoGroup {
+            let id = "waypoint-mixed-group"
+            let pin = map.dequeueReusableAnnotationView(withIdentifier: id) as? WaypointPhotoPin
+                ?? WaypointPhotoPin(annotation: cluster, reuseIdentifier: id)
+            pin.annotation = cluster
+            pin.displayPriority = .required
+            pin.canShowCallout = false
+            pin.accessibilityLabel = cluster.title
+            pin.load(cover, count: members.count, mixedCluster: true)
+            return pin
+        }
         let marker = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-group") as? MKMarkerAnnotationView
             ?? MKMarkerAnnotationView(annotation: cluster, reuseIdentifier: "waypoint-group")
         marker.annotation = cluster
         let colors = Dictionary(grouping: members, by: { tint(for: $0.symbol) })
         marker.markerTintColor = members.map { tint(for: $0.symbol) }
             .max { colors[$0, default: []].count < colors[$1, default: []].count }
-        let isPhotoGroup = members[0].photoURL != nil
-        cluster.title = isPhotoGroup ? L10n.ui("{1} 张沿途照片", "\(members.count)") : L10n.ui("{1} 个沿途标记", "\(members.count)")
         if isPhotoGroup { marker.markerTintColor = .systemBlue }
         marker.accessibilityLabel = cluster.title
         marker.displayPriority = .required
@@ -116,7 +126,6 @@ final class WaypointPhotoPin: MKAnnotationView {
         photo.backgroundColor = .secondarySystemBackground
         photo.clipsToBounds = true
         frameView.addSubview(photo)
-        badge.frame = CGRect(x: side - 23, y: side - 23, width: 20, height: 18)
         badge.textAlignment = .center
         badge.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
         badge.backgroundColor = .black.withAlphaComponent(0.72)
@@ -132,8 +141,11 @@ final class WaypointPhotoPin: MKAnnotationView {
 
     required init?(coder: NSCoder) { nil }
 
-    func load(_ url: URL, count: Int) {
+    func load(_ url: URL, count: Int, mixedCluster: Bool = false) {
         badge.text = String(count)
+        let width = max(20, ceil(badge.intrinsicContentSize.width) + 8)
+        badge.frame = CGRect(x: bounds.width - width - 3, y: mixedCluster ? 3 : bounds.width - 23,
+                             width: width, height: 18)
         badge.isHidden = count < 2
         task?.cancel()
         photo.contentMode = .scaleAspectFit
@@ -183,7 +195,7 @@ final class HikingMapWaypoints {
                 let area = map.convert(CGRect(x: center.x - 40, y: center.y - 40, width: 80, height: 80),
                                        toRegionFrom: map)
                 close = pins.values.filter { pin in
-                    // Photo pins stay on the map so MapKit can cluster them at every zoom level.
+                    // MapKit merges photos with the compact nearby marker using their shared identifier.
                     guard pin.waypoint.photoURL == nil else { return false }
                     guard abs(pin.coordinate.latitude - area.center.latitude) <= area.span.latitudeDelta / 2 else { return false }
                     let point = map.convert(pin.coordinate, toPointTo: map)
@@ -229,7 +241,7 @@ final class HikingMapWaypoints {
                 ?? MKMarkerAnnotationView(annotation: group, reuseIdentifier: "nearby-waypoints")
             marker.annotation = group
             marker.displayPriority = .defaultHigh
-            marker.clusteringIdentifier = group.members[0].clusterIdentifier
+            marker.clusteringIdentifier = HikingWaypointAnnotation.clusterIdentifier
             marker.titleVisibility = .hidden
             marker.accessibilityLabel = group.title
             let first = group.members[0].waypoint

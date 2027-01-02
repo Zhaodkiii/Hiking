@@ -16,7 +16,7 @@ struct TeamMapChannel: View {
     @Environment(\.openOutingChat) private var openChat
     @Environment(\.scenePhase) private var phase
     @Environment(\.recordingMapPresented) private var covered
-    private var suspended: Bool { covered || phase == .background }
+    private var suspended: Bool { covered || runtime.realtimeSuspended }
     @StateObject private var layer = LiveAvatarLayer()
 
     @EnvironmentObject private var recording: HikingRecordingSession
@@ -87,6 +87,13 @@ struct TeamMapChannel: View {
                 Button(L10n.ui("取消"), role: .cancel) {}
             } message: {
                 Text(L10n.ui("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。"))
+            }
+            .onChange(of: phase) {
+                if phase == .background {
+                    duration = 0
+                    expires = nil
+                    sharing.stop()
+                }
             }
             .onChange(of: suspended) { if suspended { clear(); sharing.stop() } }
             .onChange(of: recordingHere) { _, active in
@@ -198,7 +205,7 @@ struct TeamMapChannel: View {
             if showRoutes && routeFailed {
                 Button(L10n.ui("重新加载")) { retry = UUID() }.buttonStyle(.glass)
             }
-            if !runtime.connected || refreshFailed {
+            if runtime.connectionDelayed || runtime.offline || refreshFailed {
                 Button {
                     retry = UUID()
                     runtime.reconnectIfNeeded()
@@ -295,7 +302,7 @@ struct TeamMapChannel: View {
         }
         try? await Task.sleep(for: .seconds(5))
         while !Task.isCancelled, generation == epoch {
-            if service.needsSnapshot {
+            if !runtime.api.availability.backgrounded && service.needsSnapshot {
                 do {
                     let page: ChatPositions = try await runtime.api.get("teams/\(info.planId)/positions/")
                     guard !Task.isCancelled else { return }

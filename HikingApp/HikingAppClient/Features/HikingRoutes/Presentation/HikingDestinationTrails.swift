@@ -79,7 +79,7 @@ struct HikingDestinationRoutesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(L10n.ui("徒步线路")).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(L10n.ui("徒步线路")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { showAll(.init()) } label: {
                     HStack(spacing: 4) {
@@ -91,26 +91,31 @@ struct HikingDestinationRoutesSection: View {
                 }
             }
             let pages = (routes.count+2)/3
+            let current = min(max(0, position ?? 0), max(0, pages - 1))
+            HikingChatEntry(destinationID: destination.id,
+                            map: DestinationMapContext(destination: destination, routes: routes,
+                                                       selectRoute: selectRoute, previewPage: current))
+                .padding(.top, 12)
             ScrollView(.horizontal) {
-                LazyHStack(alignment:.top,spacing:16) {
+                LazyHStack(alignment: .top, spacing: 0) {
                     ForEach(0..<pages,id:\.self) { page in
-                        VStack(spacing:16) {
+                        VStack(spacing: 24) {
                             let group = routes.dropFirst(page * 3).prefix(3)
                             ForEach(Array(group.enumerated()), id: \.element.versionId) { offset, route in
                                 HStack(spacing:10) {
                                     NavigationLink {
                                         HikingPublishedRouteView(api:api,initial:route,selectRoute:selectRoute)
                                     } label: {
-                                        HStack(spacing:13) {
+                                        HStack(spacing: 16) {
                                             HikingTrailThumbnail(
                                                 geometry: route.geometry,
                                                 color: HikingTrailPalette.color(at: page * 3 + offset),
-                                                size: CGSize(width: 52, height: 52),
+                                                size: CGSize(width: 48, height: 48),
                                                 background: Color(uiColor: .systemGray5)
                                             )
                                             VStack(alignment:.leading,spacing:5) {
-                                                Text(route.title).font(.title3.bold()).lineLimit(2)
-                                                Text(metrics(route)).font(.callout).foregroundStyle(.primary.opacity(0.78))
+                                                Text(route.title).font(.headline).lineLimit(2)
+                                                Text(metrics(route)).font(.subheadline).foregroundStyle(.secondary)
                                                 if route.demo == true && !sample {
                                                     Text(L10n.ui("示意线路 · 不可用于实地参考")).font(.caption2).foregroundStyle(.secondary)
                                                 } else if route.coverage != "complete" && !sample {
@@ -122,17 +127,17 @@ struct HikingDestinationRoutesSection: View {
                                     HikingRouteFavoriteButton(api:api,routeID:route.id)
                                 }
                             }
-                        }.containerRelativeFrame(.horizontal) { length,_ in max(1,length - (pages > 1 ? 29 : 0)) }
+                        }.containerRelativeFrame(.horizontal)
                             .id(page)
                     }
                 }.scrollTargetLayout()
-            }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).scrollPosition(id:$position)
-                .padding(.top,12).padding(.bottom,10)
+            }.scrollIndicators(.hidden).scrollTargetBehavior(.paging).scrollPosition(id:$position, anchor: .leading)
+                .padding(.top, 28).padding(.bottom, 14)
                 .accessibilityIdentifier("place.trails")
             if pages > 1 {
                 HStack(spacing:7) {
                     ForEach(0..<pages,id:\.self) { page in
-                        Circle().fill(page == (position ?? 0) ? Color.outingGreen : .gray.opacity(0.4)).frame(width:7,height:7)
+                        Circle().fill(page == current ? Color.outingGreen : .gray.opacity(0.4)).frame(width:7,height:7)
                     }
                 }.frame(maxWidth:.infinity).padding(.bottom,14)
             }

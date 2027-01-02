@@ -1,6 +1,7 @@
 """Integration checks for the actual DRF + middleware stack, isolated SQLite only."""
 
 from io import StringIO
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -32,6 +33,39 @@ class CacheContractTests(TestCase):
         cls.route = Route.objects.filter(
             status="published", destination__isnull=False
         ).first()
+
+    def test_destination_includes_display_region_and_paged_cache_expires_before_cursor(self):
+        place = self.route.destination
+        place.region_code = "CN-ZJ-HZ"
+        place.save(update_fields=["region_code"])
+        detail = self.client.get(API + f"destinations/{place.uuid}/")
+        self.assertEqual(detail.json()["data"]["region_name"], "浙江省 · 杭州市")
+        Destination.objects.create(name="测试地点", region_code="CN-JX", status="published")
+        first = self.client.get(API + "regions/?limit=1")
+        self.assertTrue(first.json()["data"]["next_cursor"])
+        self.assertEqual(first["Cache-Control"], "private, max-age=1500")
+
+    def test_favorite_statuses_are_private_scoped_and_bounded(self):
+        client = APIClient()
+        url = API + "me/favorites/statuses/"
+        route_id = str(self.route.uuid)
+        body = {"route_ids": [route_id, str(uuid4())]}
+        self.assertEqual(client.post(url, body, format="json").status_code, 401)
+        owner = get_user_model().objects.create_user("owner")
+        client.force_authenticate(owner)
+        single = API + f"me/favorites/{route_id}/"
+        self.assertEqual(client.put(single, {}, format="json").status_code, 204)
+        with self.assertNumQueries(1):
+            result = client.post(url, body, format="json")
+        self.assertEqual(result.json()["data"], {"favorite_ids": [route_id]})
+        self.assertIn("no-store", result["Cache-Control"])
+        client.force_authenticate(get_user_model().objects.create_user("other"))
+        self.assertEqual(client.post(url, body, format="json").json()["data"]["favorite_ids"], [])
+        client.force_authenticate(owner)
+        for ids in ([], [route_id, route_id], ["invalid"], [str(uuid4()) for _ in range(51)]):
+            self.assertEqual(client.post(url, {"route_ids": ids}, format="json").status_code, 400)
+        self.assertEqual(client.delete(single).status_code, 204)
+        self.assertEqual(client.post(url, body, format="json").json()["data"]["favorite_ids"], [])
 
     def test_public_validator_headers_and_exact_scope(self):
         d = self.route.destination.uuid

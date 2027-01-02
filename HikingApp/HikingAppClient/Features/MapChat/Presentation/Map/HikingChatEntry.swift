@@ -14,7 +14,7 @@ struct DestinationMapContext {
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     var relation: PlaceRelation = .all
-    var heroHeight: CGFloat? = nil
+    var previewPage: Int? = nil
 
     func browseMap(destinationID: String?) -> some View {
         HikingLiveMapPage(destinationID: destinationID, destination: destination, routes: routes, selectRoute: selectRoute)
@@ -97,6 +97,7 @@ private struct DestinationChatLink: View {
     let map: DestinationMapContext?
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
+    @State private var lifecycle = AppRefreshLifecycle()
     @State private var room: ChatDiscovery?
     @State private var distribution: ChatDistribution?
     @State private var retry = 0
@@ -160,8 +161,9 @@ private struct DestinationChatLink: View {
             guard previous != current else { return }
             retry += 1
         }
-        .task(id: "\(retry)-\(phase == .active)-\(runtime.disabled)") {
-            guard phase == .active, !runtime.disabled else { return }
+        .onChange(of: phase, initial: true) { _, phase in lifecycle.update(phase) }
+        .task(id: "\(retry)-\(lifecycle.active)-\(runtime.disabled)") {
+            guard lifecycle.active, !runtime.disabled else { return }
             await refresh()
         }
     }
@@ -239,14 +241,18 @@ private struct DestinationChatCard: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        if let map, let destination = map.destination, let height = map.heroHeight {
-            DestinationTrailPreview(destination:destination,routes:map.routes,previewHeight:height,
-                                    showAll:true,boundaryAPI:runtime.destinationAPI)
+        if let map, let destination = map.destination, let page = map.previewPage {
+            let height: CGFloat = map.routes.isEmpty ? 180 : 208
+            let group = Array(map.routes.dropFirst(page * 3).prefix(3))
+            DestinationTrailPreview(destination:destination,routes:group,previewHeight:height,
+                                    showAll:true,paletteOffset:page * 3,boundaryAPI:runtime.destinationAPI)
                 .frame(maxWidth:.infinity,minHeight:height)
                 .background(Color(uiColor:.secondarySystemBackground))
+                .clipShape(.rect(cornerRadius: 13))
                 .contentShape(Rectangle())
                 .accessibilityElement(children:.ignore)
                 .accessibilityLabel(L10n.ui("查看{1}现场地图", "\(destination.name)"))
+                .accessibilityValue(group.map(\.title).joined(separator: "、"))
         } else if let map, map.destination == nil {
             Label(L10n.ui("在现场地图中查看"), systemImage: "map")
                 .font(.headline)

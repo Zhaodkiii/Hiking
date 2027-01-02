@@ -124,7 +124,9 @@ extension DestinationAPI {
 
     @discardableResult
     func outing(_ action: String, _ request: OutingRequest, key: String = UUID().uuidString) async throws -> OutingResult {
-        try await send("outings/\(action)/", method: "POST", body: request, authenticated: true, key: key)
+        let result: OutingResult = try await send("outings/\(action)/", method: "POST", body: request, authenticated: true, key: key)
+        if action != "contact" { PlazaCalendar.shared.invalidate() }
+        return result
     }
 }
 

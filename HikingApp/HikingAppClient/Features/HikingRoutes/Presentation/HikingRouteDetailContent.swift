@@ -9,30 +9,58 @@ extension HikingPublishedRoute {
     }
 }
 
+extension HikingPublishedRoute {
+    var heading: (title: String, endpoints: String?) {
+        let name = detailTitle
+        guard routeType == "point_to_point",
+              let match = name.wholeMatch(of: /^(.+?)\s*[(（]([^()（）-]+)\s*[-→至]\s*([^()（）-]+)[)）]$/)
+        else { return (name, nil) }
+        return (String(match.1), "\(match.2) → \(match.3)")
+    }
+}
+
+struct RouteElevationSummary {
+    var low: Double?
+    var high: Double?
+    var gain: Double?
+    var loss: Double?
+
+    init(_ runs: [[HikingPublishedRoute.ElevationSample]]) {
+        for run in runs {
+            for sample in run where sample.altitudeM.isFinite {
+                low = min(low ?? sample.altitudeM, sample.altitudeM)
+                high = max(high ?? sample.altitudeM, sample.altitudeM)
+            }
+            for (a, b) in zip(run, run.dropFirst()) where b.distanceM > a.distanceM {
+                let delta = b.altitudeM - a.altitudeM
+                guard delta.isFinite else { continue }
+                gain = (gain ?? 0) + max(0, delta)
+                loss = (loss ?? 0) + max(0, -delta)
+            }
+        }
+    }
+}
+
 struct HikingRouteDetailContent {
     let route: HikingPublishedRoute
     let api: DestinationAPI
     private let inset: CGFloat = 18
     private var lines: [[CLLocationCoordinate2D]] { (route.geometry?.lines ?? []).filter { $0.count >= 2 } }
 
-    func overview(hasHeader: Bool, invite: @escaping () -> Void) -> some View {
+    func overview(hasHeader: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(route.detailTitle).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text(route.isEstimatedDifficulty ? L10n.ui("预估") + route.difficultyTitle : route.difficultyTitle)
-                            .font(.caption.bold()).foregroundStyle(HikingDiscoveryStyle.forest)
-                            .padding(.horizontal, 10).padding(.vertical, 5).background(HikingDiscoveryStyle.muted, in: .capsule)
-                    }
+            let heading = route.heading
+            VStack(alignment: .leading, spacing: 8) {
+                Text(heading.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                if let endpoints = heading.endpoints {
+                    Text(endpoints).font(.body).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 10) {
                     let subtitle = [route.destinationName, routeTypeTitle].compactMap { $0 }.joined(separator: " · ")
                     if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
-                }
-                Spacer()
-                if hasHeader {
-                    Button(action: invite) { Label(L10n.ui("约伴"), systemImage: "plus").font(.headline) }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                        .accessibilityIdentifier("hikingRoute.invite")
+                    Text(route.isEstimatedDifficulty ? L10n.ui("预估") + route.difficultyTitle : route.difficultyTitle)
+                        .font(.caption.bold()).foregroundStyle(HikingDiscoveryStyle.forest)
+                        .padding(.horizontal, 10).padding(.vertical, 5).background(HikingDiscoveryStyle.muted, in: .capsule)
                 }
             }
             HikingRouteDetailMetrics(route: route)
@@ -49,7 +77,7 @@ struct HikingRouteDetailContent {
     var track: some View {
         HikingRouteDetailTrackSection(route: route, api: api,
                                       lines: lines)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, inset)
     }
 
     var traffic: some View {
@@ -160,36 +188,61 @@ struct HikingRouteDetailContent {
     }
 }
 
+struct TrailDuration {
+    let seconds: Int
+    let label: String
+
+    var compact: String {
+        let minutes = max(1, seconds / 60 + (seconds % 60 >= 30 ? 1 : 0))
+        if minutes < 60 { return "\(minutes)m" }
+        if minutes % 60 == 0 { return "\(minutes / 60)h" }
+        return "\(minutes / 60)h \(minutes % 60)m"
+    }
+
+    init?(provided: Int?, distance: Double, ascent: Double?) {
+        if let provided, provided > 0 {
+            seconds = provided
+            label = L10n.ui("参考用时")
+            return
+        }
+        guard distance.isFinite, distance > 0 else { return nil }
+        let gain = ascent.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        // 4 km/h plus 10 minutes per 100 m of ascent. Round up to 30-minute
+        // intervals on long trips and 5-minute intervals on short ones.
+        let estimate = distance * 0.9 + (gain ?? 0) * 6
+        let interval = estimate >= 7200 ? 1800.0 : 300.0
+        guard let rounded = Int(exactly: ceil(estimate / interval) * interval) else { return nil }
+        seconds = rounded
+        label = gain == nil ? L10n.ui("仅按里程估算") : L10n.ui("预估用时")
+    }
+}
+
 private struct HikingRouteDetailMetrics: View {
     let route: HikingPublishedRoute
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicType.isAccessibilitySize ? 245 : 96), spacing: 12)],
-                  alignment: .leading, spacing: 14) {
-            distance
-            climb
-            duration
+        let summary = RouteElevationSummary(route.elevationProfile ?? [])
+        let time = TrailDuration(provided: route.estimatedDurationS, distance: route.distanceM,
+                                 ascent: route.ascentM ?? summary.gain)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicType.isAccessibilitySize ? 1 : 3)
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+            if route.distanceM.isFinite {
+                metric(L10n.ui("全程"), value: String(format: "%.1f", route.distanceM / 1000), unit: "km")
+            }
+            if let high = summary.high { meters(L10n.ui("最高海拔"), high) }
+            if let gain = route.ascentM ?? summary.gain {
+                meters(L10n.ui("累计爬升"), gain, estimated: route.ascentM == nil)
+            }
+            if let time { metric(time.label, value: time.compact) }
+            if let low = summary.low { meters(L10n.ui("最低海拔"), low) }
+            if let loss = summary.loss { meters(L10n.ui("累计下降"), loss, estimated: true) }
         }
     }
 
-    private var distance: some View {
-        metric(L10n.ui("全程"), value: route.distanceM.isFinite ? (route.distanceM / 1_000)
-            .formatted(.number.precision(.fractionLength(1))) : nil, unit: "km")
-    }
-
-    private var climb: some View {
-        metric(L10n.ui("爬升"), value: route.ascentM.map {
-            $0.formatted(.number.precision(.fractionLength(0)))
-        }, unit: "m")
-    }
-
-    private var duration: some View {
-        let time = route.estimatedDurationS.map {
-            Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated,
-                                                  maximumUnitCount: 2))
-        }
-        return metric(L10n.ui("参考用时"), value: time)
+    private func meters(_ title: String, _ value: Double, estimated: Bool = false) -> some View {
+        let number = value.formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
+        return metric(title, value: (estimated ? "≈" : "") + number, unit: "m")
     }
 
     private func metric(_ title: String, value: String?, unit: String? = nil) -> some View {
@@ -213,13 +266,65 @@ private struct HikingRouteDetailMetrics: View {
     }
 }
 
+@MainActor @Observable
+final class RouteDetailCursor {
+    var fraction: Double?
+    var photo: (stop: TrailPhotoStop, image: UIImage)?
+
+    static func intensity(altitude: Double, low: Double, high: Double) -> Double {
+        let level = min(1, max(0, (altitude - low) / max(1, high - low)))
+        return 0.25 + 0.65 * level
+    }
+}
+
+// Index actual segment lengths once. A gap between tracks contributes no mileage.
+struct RouteArrowPath {
+    private struct Leg {
+        let start: MKMapPoint
+        let dx, dy, length, end: Double
+    }
+    private var legs: [Leg] = []
+
+    init(_ lines: [[CLLocationCoordinate2D]]) {
+        var total = 0.0
+        for line in lines {
+            for (a, b) in zip(line, line.dropFirst()) {
+                let start = MKMapPoint(a), end = MKMapPoint(b)
+                let length = start.distance(to: end)
+                guard length.isFinite, length > 0 else { continue }
+                var dx = end.x - start.x
+                let world = MKMapSize.world.width
+                dx -= (dx / world).rounded() * world
+                total += length
+                legs.append(Leg(start: start, dx: dx, dy: end.y - start.y, length: length, end: total))
+            }
+        }
+    }
+
+    func position(_ fraction: Double) -> (coordinate: CLLocationCoordinate2D, angle: Double)? {
+        guard let last = legs.last, fraction.isFinite else { return nil }
+        let target = min(1, max(0, fraction)) * last.end
+        var low = 0, high = legs.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if legs[mid].end < target { low = mid + 1 } else { high = mid }
+        }
+        let leg = legs[low]
+        let t = 1 - (leg.end - target) / leg.length
+        let position = MKMapPoint(x: leg.start.x + t * leg.dx, y: leg.start.y + t * leg.dy)
+        return (position.coordinate, atan2(leg.dx, -leg.dy) * 180 / .pi)
+    }
+}
+
 private struct HikingRouteDetailTrackSection: View {
+    @State private var cursor = RouteDetailCursor()
     let route: HikingPublishedRoute
     let api: DestinationAPI
     let lines: [[CLLocationCoordinate2D]]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.ui("线路概览")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if !lines.isEmpty {
                 map(interactive: false)
                     .id(route.geometryObject == nil)
@@ -229,8 +334,9 @@ private struct HikingRouteDetailTrackSection: View {
             } else {
                 Label(L10n.ui("暂无可显示的轨迹"), systemImage: "map").foregroundStyle(.secondary)
             }
-            HikingRouteDetailElevation(profile: route.elevationProfile ?? [])
-            HikingRoutePublicContent(route: route, api: api)
+            HikingRouteDetailElevation(profile: route.elevationProfile ?? [], distance: route.distanceM, cursor: cursor)
+                .padding(.vertical, 10)
+            HikingRoutePublicContent(route: route, api: api, cursor: cursor)
             if let description = route.displayDescription?.replacingOccurrences(of: "开发样本。", with: "").trimmingCharacters(in: .whitespacesAndNewlines),
                !description.isEmpty {
                 DisclosureGroup(L10n.ui("线路说明")) { Text(description).frame(maxWidth: .infinity, alignment: .leading) }
@@ -257,7 +363,7 @@ private struct HikingRouteDetailTrackSection: View {
 
     private func map(interactive: Bool) -> some View {
         HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
-                             isPartial: route.coverage != "complete", isInteractive: interactive)
+                             isPartial: route.coverage != "complete", isInteractive: interactive, cursor: interactive ? nil : cursor)
     }
 }
 
@@ -282,7 +388,27 @@ enum RouteCardCamera {
     }
 }
 
+// Scale inside the fixed frame so the pointer stays on the projected coordinate.
+private struct TrailPhotoPop: ViewModifier {
+    let below: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown || reduceMotion ? 1 : 0.04, anchor: below ? .top : .bottom)
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.34, bounce: 0.16)) {
+                    shown = true
+                }
+            }
+    }
+}
+
 struct HikingRouteDetailMap: View {
+    private let cursor: RouteDetailCursor?
+    private let path: RouteArrowPath
     private let lines: [[CLLocationCoordinate2D]]
     @State private var camera: MapCameraPosition
     private let waypoints: [HikingOfflineWaypoints.Waypoint]
@@ -315,10 +441,12 @@ struct HikingRouteDetailMap: View {
     }
 
     init(route: HikingPublishedRoute, api: DestinationAPI, lines: [[CLLocationCoordinate2D]], waypoints: [HikingOfflineWaypoints.Waypoint],
-         isPartial: Bool, isInteractive: Bool) {
+         isPartial: Bool, isInteractive: Bool, cursor: RouteDetailCursor? = nil) {
         self.route = route
         self.api = api
         let projected = HikingCoordinates.project(lines)
+        self.cursor = cursor
+        self.path = RouteArrowPath(projected)
         self.lines = projected
         // Anchor a static card to its route, independent of marker grouping and selection changes.
         _camera = State(initialValue: isInteractive ? .automatic : RouteCardCamera.initial(projected))
@@ -334,7 +462,26 @@ struct HikingRouteDetailMap: View {
 
     var body: some View {
         GeometryReader { geometry in
-            routeMap(groups: isInteractive ? groups(for: geometry.size.width) : [])
+            if isInteractive {
+                routeMap(groups: groups(for: geometry.size.width))
+            } else {
+                MapReader { proxy in
+                    routeMap(groups: [])
+                        .overlay {
+                            if let (stop, image) = cursor?.photo, let coordinate = stop.coordinate,
+                               !route.blockedForImageRead(api),
+                               let tip = proxy.convert(coordinate, to: .local) {
+                                let below = tip.y < 68
+                                photoMarker(stop, image: image, below: below)
+                                    .modifier(TrailPhotoPop(below: below))
+                                    .position(x: tip.x, y: tip.y + (below ? 31 : -31))
+                                    .id(stop.id)
+                                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+            }
         }
     }
 
@@ -357,6 +504,7 @@ struct HikingRouteDetailMap: View {
                         .frame(width: 20, height: 20)
                         .background(Color.accentColor, in: .circle)
                         .overlay { Circle().strokeBorder(.white, lineWidth: 1.25) }
+                        .opacity(cursor?.photo == nil ? 1 : 0)
                 }
                 .annotationTitles(.hidden)
             }
@@ -468,24 +616,22 @@ struct HikingRouteDetailMap: View {
         }
     }
 
+    private func photoMarker(_ stop: TrailPhotoStop, image: UIImage, below: Bool) -> some View {
+        Image(uiImage: image).resizable().scaledToFill().frame(width: 48, height: 48)
+            .clipShape(.rect(cornerRadius: 9))
+            .padding(3)
+            .background(.white, in: .rect(cornerRadius: 12))
+            .background(alignment: below ? .top : .bottom) {
+                Rectangle().fill(.white).frame(width: 12, height: 12)
+                    .rotationEffect(.degrees(45)).offset(y: below ? -6 : 6)
+            }
+            .padding(below ? .top : .bottom, 8)
+            .shadow(color: .black.opacity(0.24), radius: 4, y: 2)
+            .accessibilityLabel(stop.name)
+    }
+
     private var direction: (coordinate: CLLocationCoordinate2D, angle: Double)? {
-        guard let line = lines.first(where: { $0.count >= 2 }) else { return nil }
-        let midwayIndex = (line.count - 1) / 2
-        for index in midwayIndex ..< line.count - 1 {
-            let from = line[index]
-            let to = line[index + 1]
-            var deltaLon = to.longitude - from.longitude
-            if deltaLon > 180 { deltaLon -= 360 }
-            if deltaLon < -180 { deltaLon += 360 }
-            let dy = to.latitude - from.latitude
-            guard deltaLon != 0 || dy != 0 else { continue }
-            let middle = MKMapPoint(x: (MKMapPoint(from).x + MKMapPoint(to).x) / 2,
-                                    y: (MKMapPoint(from).y + MKMapPoint(to).y) / 2)
-            let position = abs(to.longitude - from.longitude) > 180 ? from : middle.coordinate
-            let angle = atan2(deltaLon * cos(from.latitude * .pi / 180), dy) * 180 / .pi
-            return (position, angle)
-        }
-        return nil
+        path.position(cursor?.fraction ?? 0.5)
     }
 
     private func endpoint(_ title: String, symbol: String) -> some View {
@@ -508,7 +654,12 @@ struct HikingRouteDetailMap: View {
 
 private struct HikingRouteDetailElevation: View {
     let profile: [[HikingPublishedRoute.ElevationSample]]
+    let distance: Double
+    let cursor: RouteDetailCursor
     @State private var selection: Double?
+    @State private var lastTick: TimeInterval = 0
+    @State private var lastSample: Double?
+    @State private var impact = UIImpactFeedbackGenerator(style: .light)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -520,6 +671,14 @@ private struct HikingRouteDetailElevation: View {
                 let chosen = selection.flatMap { x in
                     runs.joined().min { abs($0.distanceM / 1000 - x) < abs($1.distanceM / 1000 - x) }
                 } ?? runs.joined().max { $0.altitudeM < $1.altitudeM }
+                HStack {
+                    Text(L10n.ui("海拔变化")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if let chosen {
+                        Text(String(format: "%.1f km · %.0f m", chosen.distanceM / 1000, chosen.altitudeM))
+                            .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(HikingDiscoveryStyle.forest)
+                    }
+                }.padding(.bottom, 6)
                 Chart {
                     ForEach(Array(runs.enumerated()), id: \.offset) { index, run in
                         ForEach(Array(run.enumerated()), id: \.offset) { _, sample in
@@ -538,15 +697,29 @@ private struct HikingRouteDetailElevation: View {
                     if let chosen {
                         RuleMark(x: .value(L10n.ui("里程"), chosen.distanceM / 1000))
                             .foregroundStyle(HikingDiscoveryStyle.forest)
-                            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                                Text(String(format: "%.1f km · %.0f m", chosen.distanceM / 1000, chosen.altitudeM))
-                                    .font(.caption.bold())
-                            }
                         PointMark(x: .value(L10n.ui("里程"), chosen.distanceM / 1000), y: .value(L10n.ui("海拔"), chosen.altitudeM))
                             .foregroundStyle(HikingDiscoveryStyle.forest)
                     }
                 }
                 .chartXSelection(value: $selection)
+                .onChange(of: selection) { _, value in
+                    guard let value, let chosen else {
+                        cursor.fraction = nil
+                        lastSample = nil
+                        return
+                    }
+                    cursor.photo = nil
+                    cursor.fraction = value * 1000 / max(distance, end, 1)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard lastSample != chosen.distanceM, now - lastTick >= 0.075 else { return }
+                    lastTick = now
+                    lastSample = chosen.distanceM
+                    let strength = RouteDetailCursor.intensity(altitude: chosen.altitudeM,
+                        low: floor + 5, high: heights.max() ?? chosen.altitudeM)
+                    impact.impactOccurred(intensity: strength)
+                    impact.prepare()
+                }
+                .onDisappear { cursor.fraction = nil }
                 .chartXScale(domain: 0...max(0.001, end / 1000))
                 .chartYScale(domain: .automatic(includesZero: false))
                 .chartXAxisLabel("km")

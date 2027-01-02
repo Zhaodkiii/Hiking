@@ -664,7 +664,7 @@ private struct RecentSearch: Codable, Identifiable, Hashable {
 
     init?(_ item: HikingHomeDestination) {
         switch item {
-        case .place(let place):
+        case .place(let place, _):
             kind = .place
             targetID = place.id
             title = place.name

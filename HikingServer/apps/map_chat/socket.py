@@ -24,7 +24,7 @@ from accounts.services.web_session_service import WebSessionService
 from .photo_timing import mark as photo_mark
 from .core import Failure, fail, get_room, prefs
 from .messages import event_for
-from .models import Event, Inbox
+from .models import Event, Inbox, PrivateChange
 from .urls import spec
 
 SOCKET_PATH = "/ws/v1/hiking/map-chat/"
@@ -144,6 +144,11 @@ class Socket(AsyncWebsocketConsumer):
             .values_list("room__uuid", flat=True)[:50]
         }
 
+    @database_sync_to_async
+    def private_revision(self):
+        head = PrivateChange.objects.filter(user_id=self.uid).order_by("-pk").values_list("pk", flat=True).first()
+        return str(head or 0)
+
     async def join_inboxes(self):
         groups = await self.inbox_groups()
         for group in self.inboxes - groups:
@@ -229,9 +234,12 @@ class Socket(AsyncWebsocketConsumer):
                     now() + timedelta(hours=1),
                     datetime.fromtimestamp(self.claims.get("exp", now().timestamp() + 3600), timezone.utc),
                 )
+                self.positions_only = data.get("positions_only", False)
                 await self.check()
                 await self.channel_layer.group_add(f"u.{self.uid}", self.channel_name)
-                self.positions_only = data.get("positions_only", False)
+                # Join before sampling so a concurrent write is either in the head
+                # or queued as personal.changed on this connection.
+                hints = {}
                 if self.positions_only:
                     if not self.bound:
                         fail("ROOM_UNAVAILABLE", 403)
@@ -240,12 +248,14 @@ class Socket(AsyncWebsocketConsumer):
                     await self.channel_layer.group_add(f"r.{self.rid}", self.channel_name)
                 else:
                     await self.join_inboxes()
+                    hints["private_revision"] = await self.private_revision()
                 await self.frame(
                     "ready",
                     id=data["id"],
                     connection_id=str(uuid4()),
                     expires_at=self.expiry,
                     heartbeat_seconds=25,
+                    **hints,
                 )
                 if self.positions_only:
                     await self.send_positions()

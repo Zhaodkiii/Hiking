@@ -4,6 +4,7 @@ struct OutingCalendar: View {
     let api: DestinationAPI
     let place: OutingPlace
     @Environment(\.scenePhase) private var phase
+    @State private var lifecycle = AppRefreshLifecycle()
     @State private var showingRoster = false
     @State private var monthly = false
     @State private var selected = OutingClock.today
@@ -87,8 +88,10 @@ struct OutingCalendar: View {
             }
             loading = false
         }
-        .onChange(of: phase) { _, new in
-            if new == .active {
+        .onChange(of: phase, initial: true) { previous, new in
+            let wasActive = lifecycle.active
+            lifecycle.update(new)
+            if !wasActive && lifecycle.active && previous != new {
                 selected = max(selected, OutingClock.today)
                 refresh += 1
             }

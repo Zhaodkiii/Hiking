@@ -27,6 +27,12 @@ class OutingTests(TestCase):
     def calendar(self, client):
         return self.get(client, f"outings/calendar/?destination_id={self.place.uuid}&day={today()+timedelta(days=3)}")
 
+    def test_plaza_month(self):
+        last = self.register(self.member_api, day=str(today() + timedelta(days=29)))
+        self.register(self.other_api, day=str(today() + timedelta(days=30)))
+        url = f"outings/calendar/?destination_id={self.place.uuid}&day={today()}&days=30&plaza=true"
+        self.assertEqual([p["id"] for p in self.get(self.host_api, url)["people"]], [last])
+
     def test_plaza_visibility(self):
         from hiking_routes.models import HikingProfile
         look = dict(hair=0, hat=0, coat=1, gear=2, skill=3, character="Russell")

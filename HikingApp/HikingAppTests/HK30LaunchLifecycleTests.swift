@@ -7,6 +7,7 @@ import XCTest
     enum Mode { case slow, gateway, rejected, deviceRejected }
     var mode: Mode
     var reachedSTS = false
+    private(set) var sessionRequests = 0
     var holding = true
 
     init(_ mode: Mode) { self.mode = mode }
@@ -17,6 +18,7 @@ import XCTest
         let body: String
         let rejection = #"{"code":40105,"msg":"device_session_replaced","data":{}}"#
         if url.path.contains("/auth/session") {
+            sessionRequests += 1
             if mode == .gateway { throw SupportNetworkError.invalidResponse }
             if mode == .rejected {
                 status = 401
@@ -108,6 +110,41 @@ nonisolated final class HK30LaunchLifecycleTests: XCTestCase {
         XCTAssertTrue(lifecycle.canUseCloud)
         XCTAssertEqual(lifecycle.preparedAccountID, 55)
         transport.release()
+    }
+
+    @MainActor func testShortResumesReuseValidationButReconnectionChecksAgain() async throws {
+        let (lifecycle, _, transport, _) = try await launch(.slow)
+        try await online(lifecycle) { lifecycle.canUseCloud }
+        XCTAssertEqual(transport.sessionRequests, 1)
+
+        for _ in 0..<10 {
+            lifecycle.suspendValidation()
+            await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: true, networkSatisfied: true)
+            XCTAssertTrue(lifecycle.canUseCloud)
+        }
+        // Let any erroneously queued validation run before checking the transport.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(transport.sessionRequests, 1)
+
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: true, networkSatisfied: false)
+        XCTAssertFalse(lifecycle.canUseCloud)
+        try await online(lifecycle) { lifecycle.canUseCloud }
+        XCTAssertEqual(transport.sessionRequests, 2)
+    }
+
+    @MainActor func testRefreshDeadlineSurvivesResumesAndHonorsTeamTransitions() {
+        let start = Date(timeIntervalSince1970: 10000)
+        var window = RefreshWindow(seconds: 300)
+        XCTAssertEqual(window.remaining(at: start), 0)
+        window.recordSuccess(at: start)
+        let resume = start.addingTimeInterval(20)
+        XCTAssertEqual(window.remaining(at: resume), 280)
+        XCTAssertEqual(window.remaining(at: resume, until: start.addingTimeInterval(30)), 10)
+        XCTAssertEqual(window.remaining(at: resume, until: start.addingTimeInterval(15)), 0)
+        XCTAssertEqual(window.remaining(at: start.addingTimeInterval(300)), 0)
+        XCTAssertEqual(window.remaining(at: start.addingTimeInterval(-1)), 0)
+        window.invalidate()
+        XCTAssertEqual(window.remaining(at: resume), 0)
     }
 
     @MainActor func testGatewayFailureRetainsLocalOwnerAndDoesNotAuthorizeCloud() async throws {

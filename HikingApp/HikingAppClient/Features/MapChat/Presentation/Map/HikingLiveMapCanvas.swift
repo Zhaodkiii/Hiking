@@ -57,7 +57,10 @@ struct HikingLiveMapCanvas: View {
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
                              detail: detail, boundaryAPI: runtime.destinationAPI,
-                             focusTarget: focusTarget, showStops: { stopSelection = $0 })
+                             focusTarget: focusTarget, showStops: { stops in
+                                 if let preview = home.previewStops { preview(stops) }
+                                 else { stopSelection = stops }
+                             })
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
                 if home.mode.showsLiveControls { controls.padding(.top, teamChannel ? 0 : 52) }
@@ -84,7 +87,7 @@ struct HikingLiveMapCanvas: View {
             }
             .onChange(of: route?.versionId) { stopSelection = nil }
             .sheet(item: $stopSelection) { selection in
-                PublicRouteStopSheet(selection: selection, api: runtime.destinationAPI)
+                HomeRouteStopDetail(stops: selection, api: runtime.destinationAPI)
             }
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }

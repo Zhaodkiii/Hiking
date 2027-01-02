@@ -20,6 +20,7 @@ extension DestinationAPI {
             body: Body(itineraryRevision: itineraryRevision, note: note), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        PlazaCalendar.shared.invalidate()
         await planSnapshot([]).clear()
     }
 
@@ -31,6 +32,7 @@ extension DestinationAPI {
             body: Body(revision: revision, decision: decision, reason: reason), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        PlazaCalendar.shared.invalidate()
         await planSnapshot([]).clear()
     }
 
@@ -43,6 +45,7 @@ extension DestinationAPI {
                        rulesAccepted: action == "refresh" ? true : nil, keepSolo: keepSolo), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        PlazaCalendar.shared.invalidate()
         await planSnapshot([]).clear()
     }
 
@@ -64,6 +67,7 @@ extension DestinationAPI {
             body: Body(revision: revision, reason: reason), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        PlazaCalendar.shared.invalidate()
         await planSnapshot([]).clear()
     }
 
@@ -107,6 +111,7 @@ extension DestinationAPI {
             "me/blocks/", method: "POST", body: Body(userId: String(accountID)), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        PlazaCalendar.shared.invalidate()
         await planSnapshot([]).clear()
     }
 

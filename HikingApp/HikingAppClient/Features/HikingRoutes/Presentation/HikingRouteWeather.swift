@@ -68,6 +68,7 @@ struct HikingRouteWeatherCard: View {
     var compact = false
     var expanded = false
     var atPlace = false
+    private var weeklyLayout: Bool { atPlace || inlineWeek }
     var inlineWeek = false
     var samplePlace = false
     @State private var dayIndex = 0
@@ -82,7 +83,7 @@ struct HikingRouteWeatherCard: View {
             Text(L10n.ui("演示数据 · 线路与天气仅供预览")).font(.caption2).foregroundStyle(.secondary)
                 .frame(maxWidth:.infinity,alignment:.trailing).padding(.top,6)
         } else if let report = weather.report {
-            VStack(spacing: 6) {
+            VStack(spacing: weeklyLayout ? 18 : 6) {
                 if atPlace || inlineWeek { placeWeek(report) } else if compact {
                     Button { weather.selected = 0 } label: {
                         HStack {
@@ -175,15 +176,20 @@ struct HikingRouteWeatherCard: View {
         let index = min(dayIndex,days.count-1)
         if days.indices.contains(index) {
             let day = days[index]
-            VStack(spacing:26) {
+            VStack(spacing: weeklyLayout ? 30 : 26) {
                 HStack(spacing:0) {
                     ForEach(days.indices,id:\.self) { i in
                         let date = days[i].date
                         Button { dayIndex = i } label: {
                             VStack(spacing:4) {
-                                Text(date,format:.dateTime.day(.twoDigits)).font(.headline)
-                                Text(date,format:.dateTime.weekday(.narrow)).font(.subheadline)
-                            }.padding(.vertical,7).frame(minWidth:40)
+                                if weeklyLayout {
+                                    Text(date, format: .verbatim("\(day: .twoDigits)", timeZone: report?.zone ?? OutingClock.calendar.timeZone, calendar: OutingClock.calendar))
+                                        .font(.callout.weight(.semibold)).monospacedDigit()
+                                } else {
+                                    Text(date,format:.dateTime.day(.twoDigits)).font(.headline)
+                                }
+                                Text(date,format:.dateTime.weekday(.narrow)).font(weeklyLayout ? .caption : .subheadline)
+                            }.padding(.vertical,7).frame(minWidth: weeklyLayout ? 36 : 40)
                                 .foregroundStyle(index == i ? Color(uiColor:.systemBackground) : .primary)
                                 .background(index == i ? Color.primary : .clear,in:.rect(cornerRadius:15))
                                 .frame(maxWidth:.infinity).contentShape(Rectangle())
@@ -193,8 +199,8 @@ struct HikingRouteWeatherCard: View {
                 }
                 Button { if report != nil { weather.selected = index } } label: {
                     ViewThatFits(in:.horizontal) {
-                        HStack { temperature(day); Spacer(minLength:12); conditions(day) }
-                        VStack(alignment:.leading,spacing:10) { temperature(day); conditions(day) }
+                        HStack { temperature(day); Spacer(minLength: weeklyLayout ? 24 : 12); conditions(day) }
+                        VStack(alignment:.leading,spacing: weeklyLayout ? 18 : 10) { temperature(day); conditions(day) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("place.weather")
             }
@@ -203,21 +209,21 @@ struct HikingRouteWeatherCard: View {
     }
 
     private func temperature(_ day:DaySummary) -> some View {
-        VStack(alignment:.leading,spacing:2) {
-            HStack(spacing:5) {
-                Text(day.degrees).font(.system(size:66,weight:.bold)).monospacedDigit()
-                icon(day.symbol).font(.system(size:46))
+        VStack(alignment:.leading,spacing: weeklyLayout ? 6 : 2) {
+            HStack(spacing: weeklyLayout ? 10 : 5) {
+                Text(day.degrees).font(.system(size: weeklyLayout ? 52 : 66,weight:.bold)).monospacedDigit()
+                icon(day.symbol).font(.system(size: weeklyLayout ? 36 : 46))
             }
-            Text(day.description+"  "+day.range).font(.headline.weight(.regular)).foregroundStyle(.secondary)
+            Text(day.description+"  "+day.range).font(weeklyLayout ? .subheadline : .headline.weight(.regular)).foregroundStyle(.secondary)
         }.fixedSize(horizontal:true,vertical:false)
     }
 
     private func conditions(_ day:DaySummary) -> some View {
-        VStack(alignment:.leading,spacing:11) {
+        VStack(alignment:.leading,spacing: weeklyLayout ? 14 : 11) {
             Label(day.wind,systemImage:"wind")
             if let dawn = day.dawn { Label { Text(dawn,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute()) } icon: { Image(systemName:"sunrise") } }
             if let dusk = day.dusk { Label { Text(dusk,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute()) } icon: { Image(systemName:"sunset") } }
-        }.font(.callout.monospacedDigit()).fixedSize()
+        }.font((weeklyLayout ? Font.subheadline : .callout).monospacedDigit()).fixedSize()
     }
 
     private func isToday(_ date: Date, zone: TimeZone) -> Bool {

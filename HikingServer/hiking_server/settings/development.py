@@ -18,9 +18,6 @@ if mail_env := os.getenv("HIKING_SMTP_ENV_FILE"):
     del mail
 from .base import *  # noqa: E402,F403
 
-if "HIKING_CACHE_PROJECTIONS" not in os.environ:
-    HIKING_CACHE_PROJECTIONS = frozenset({"files", "routes"})
-
 SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "false").lower() in ("1", "true", "yes")
 
 # Keep production and the shared base LOGGING dictionary unchanged.

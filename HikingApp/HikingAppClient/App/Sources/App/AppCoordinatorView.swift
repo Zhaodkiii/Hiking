@@ -130,11 +130,15 @@ struct SupportMainCoordinatorView: View {
     @Environment(\.appFeedback) private var feedback
     @StateObject private var upgradeLoginViewModel: LoginViewModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var refreshLifecycle = AppRefreshLifecycle()
+    @State private var permissionWindow = RefreshWindow(seconds: 1800)
+    @State private var teamWindow = RefreshWindow(seconds: 300)
     @State private var adminAccountID: Int64?
     @State private var adminCapabilities: [String] = []
     @State private var failedPermissionAccountID: Int64?
     @State private var notices = NoticeHub.shared
     @State private var chatRuntime: ChatRuntime
+    @State private var retainedChatConnection = false
     @State private var permissionRetry = 0
     private var destinationAPI: DestinationAPI { dependencies.makeDestinationAPI(session?.accountID) }
     private var planningActions: HikingPlanningActions {
@@ -212,6 +216,17 @@ struct SupportMainCoordinatorView: View {
 
     var body: some View {
         sessionRoot
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                // Banners follow actual interaction, even when network tasks stay alive.
+                notices.active = phase == .active
+                if phase == .background {
+                    retainedChatConnection = false
+                    chatRuntime.enterBackground()
+                } else if phase == .active && !refreshLifecycle.active {
+                    retainedChatConnection = chatRuntime.resumeConnections()
+                }
+                refreshLifecycle.update(phase)
+            }
             .modifier(OfflineStatusInset(offline: isOffline && !showsAccountAccess && !showsDeviceAccountUpgradeSheet,
                                          recording: recordingVisible))
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -275,11 +290,12 @@ struct SupportMainCoordinatorView: View {
                         SettingsView(session: session, api: destinationAPI, pendingCount: hikingCloud.pendingCount,
                                      onAccountEntryTap: handleAccountEntryTap,
                                      retryManagementPermissions: failedPermissionAccountID != nil && failedPermissionAccountID == session?.accountID
-                                         ? { permissionRetry += 1 } : nil)
+                                         ? { retryPermissions() } : nil)
                             .toolbarVisibility(.visible, for: .navigationBar)
                     case .destinations:
                         if allowedToManage {
                             HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities, controls: management)
+                                .onAppear { retryPermissions() }
                                 .navigationTitle(L10n.ui("目的地管理"))
                                 .toolbarVisibility(.visible, for: .navigationBar)
                                 .searchable(text: $management.query, prompt: L10n.ui("目的地或别名"))
@@ -372,10 +388,14 @@ struct SupportMainCoordinatorView: View {
                     }
             }
         }
-        .task(id:NoticeWake(owner:formalOwner,login:session?.signedInAt,ready:identityReady,
-                            phase:scenePhase,online:cloudReady,reachable:!isOffline)) {
-            guard identityReady else { return }
-            await notices.bind(api:destinationAPI, session:session,online:cloudReady && !isOffline,active:scenePhase == .active)
+        .task(id: NoticeWake(owner: formalOwner, login: session?.signedInAt, ready: identityReady,
+                             foreground: refreshLifecycle.active, online: cloudReady, reachable: !isOffline)) {
+            guard identityReady, !Task.isCancelled else { return }
+            let retained = retainedChatConnection && chatRuntime.connected &&
+                chatRuntime.destinationAPI.accountID == formalOwner
+            retainedChatConnection = false
+            await notices.bind(api: destinationAPI, session: session, online: cloudReady && !isOffline,
+                               foreground: refreshLifecycle.active, retainedConnection: retained)
         }
         .onChange(of: recordingVisible,initial:true) { _, active in notices.recording = active }
         .onChange(of: notices.inboxTap, initial: true) { _, _ in openInboxIfPossible() }
@@ -396,8 +416,9 @@ struct SupportMainCoordinatorView: View {
         .environment(chatRuntime)
         .environmentObject(recordingSession)
         .environment(\.placeOpenRecording, openHiking)
-        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: cloudReady,
+        .task(id: HikingSyncWake(active: refreshLifecycle.active, reachable: cloudReady,
                                  accountID: planningActions.api?.accountID)) {
+            guard !Task.isCancelled else { return }
             let account = planningActions.api?.accountID
             if chatRuntime.destinationAPI.accountID != account {
                 if let previous = chatRuntime.destinationAPI.accountID {
@@ -407,25 +428,29 @@ struct SupportMainCoordinatorView: View {
                 chatRuntime.stop(logout: true)
                 chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))
             }
-            if scenePhase == .active, account != nil {
+            if refreshLifecycle.active, account != nil {
                 if notices.inboxTap != nil { chatRuntime.prepareForInbox() }
                 // A restored formal account may read unexpired local data while launch validation is offline.
                 await chatRuntime.start(localOnly: !cloudReady)
-            } else if scenePhase == .background {
-                chatRuntime.stop()
+            } else if !refreshLifecycle.active {
+                chatRuntime.enterBackground()
             }
         }
-        .task(id: TeamWake(owner: chatRuntime.destinationAPI.accountID, active: scenePhase == .active,
+        .task(id: TeamWake(owner: chatRuntime.destinationAPI.accountID, active: refreshLifecycle.active,
                            online: cloudReady && !isOffline && !chatRuntime.offline, refresh: ChatDiagnostics.shared.wake)) {
-            guard scenePhase == .active, cloudReady, !isOffline, !chatRuntime.offline,
+            guard refreshLifecycle.active, cloudReady, !isOffline, !chatRuntime.offline,
                   let owner = formalOwner, owner == chatRuntime.destinationAPI.accountID else { return }
             await ChatDiagnostics.shared.deliver(chatRuntime.api)
         }
         .environment(\.hikingPlanningActions, planningActions)
-        .onReceive(NotificationCenter.default.publisher(for: .createdTeamsChanged)) { _ in teamRefresh = UUID() }
-        .task(id: TeamWake(owner: formalOwner, active: scenePhase == .active,
+        .onReceive(NotificationCenter.default.publisher(for: .createdTeamsChanged)) { _ in
+            PlazaCalendar.shared.invalidate()
+            teamWindow.invalidate()
+            teamRefresh = UUID()
+        }
+        .task(id: TeamWake(owner: formalOwner, active: refreshLifecycle.active,
                            online: cloudReady && !isOffline, refresh: teamRefresh)) {
-            await refreshCreatedTeams()
+            await refreshCreatedTeams(revision: teamRefresh)
         }
         .onChange(of: showsTeamTab) { _, visible in
             guard !visible else { return }
@@ -435,13 +460,15 @@ struct SupportMainCoordinatorView: View {
                 previousTab = .healthHome
             }
         }
-        .task(id: AdminAccessCheck(accountID: cloudOwner, active: scenePhase == .active, retry: permissionRetry)) {
-            guard scenePhase == .active else { return }
+        .task(id: AdminAccessCheck(accountID: cloudOwner, active: refreshLifecycle.active, retry: permissionRetry)) {
+            guard !Task.isCancelled else { return }
             if adminAccountID != cloudOwner {
+                permissionWindow.invalidate()
                 adminAccountID = nil
                 adminCapabilities = []
             }
-            guard let account = cloudOwner else { return }
+            guard refreshLifecycle.active, let account = cloudOwner,
+                  permissionWindow.remaining() == 0 else { return }
             let allowed: [String]
             do {
                 allowed = try await destinationAPI.capabilities()
@@ -456,6 +483,13 @@ struct SupportMainCoordinatorView: View {
             failedPermissionAccountID = nil
             adminAccountID = account
             adminCapabilities = allowed
+            permissionWindow.recordSuccess()
+        }
+        .onChange(of: session?.signedInAt) { _, _ in
+            PlazaCalendar.shared.invalidate()
+            teamWindow.invalidate()
+            teamRefresh = UUID()
+            retryPermissions()
         }
         .onChange(of: session?.accountID) { old, _ in
             HikingDiscoveryReader.shared.reset()
@@ -511,15 +545,16 @@ struct SupportMainCoordinatorView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             Task { await dependencies.sessionStore.restoreIfNeeded() }
         }
-        .task(id: LaunchWake(phase: scenePhase, reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)) {
-            guard scenePhase == .active, hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied else { return }
+        .task(id: launchWake) {
+            guard refreshLifecycle.active, hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied else { return }
             repeat {
                 await HikingCatalogSync.shared.refresh(api: destinationAPI)
                 do { try await Task.sleep(for: .seconds(Int.random(in: 90...150))) } catch { return }
             } while !Task.isCancelled
         }
-        .task(id: LaunchWake(phase: scenePhase, reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)) {
-            if scenePhase == .background {
+        .task(id: launchWake) {
+            guard !Task.isCancelled else { return }
+            if !refreshLifecycle.active {
                 dependencies.lifecycle.suspendValidation()
                 return
             }
@@ -528,9 +563,9 @@ struct SupportMainCoordinatorView: View {
                 networkSatisfied: hikingNetwork.isSatisfied
             )
         }
-        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: cloudReady,
+        .task(id: HikingSyncWake(active: refreshLifecycle.active, reachable: cloudReady,
                                   accountID: boundOwner?.accountID)) {
-            guard scenePhase == .active, cloudOwner != nil, boundOwner == activityOwner else {
+            guard refreshLifecycle.active, cloudOwner != nil, boundOwner == activityOwner else {
                 HikingPublicationCoordinator.shared.stop()
                 return
             }
@@ -605,6 +640,11 @@ struct SupportMainCoordinatorView: View {
         }
     }
 
+    private func retryPermissions() {
+        permissionWindow.invalidate()
+        permissionRetry += 1
+    }
+
     private struct AdminAccessCheck: Equatable {
         let accountID: Int64?
         let active: Bool
@@ -618,29 +658,49 @@ struct SupportMainCoordinatorView: View {
         let refresh: UUID
     }
 
-    private func refreshCreatedTeams() async {
+    private var nextTeamDeadline: Date? {
+        createdTeams.compactMap { $0.lifecycle == "scheduled" ? $0.meetAt : $0.endsEta }.min()
+    }
+
+    private func refreshCreatedTeams(revision: UUID) async {
+        guard !Task.isCancelled else { return }
         if teamOwner != formalOwner {
+            teamWindow.invalidate()
             createdTeams = []
             teamOwner = nil
         }
+        let online = cloudReady && !isOffline
+        if !online { teamWindow.invalidate() }
         guard let owner = formalOwner, let api = planningActions.api,
-              scenePhase == .active else { return }
+              refreshLifecycle.active else { return }
         while !Task.isCancelled {
-            let fetched = cloudReady && !isOffline ? try? await api.createdTeams() : nil
-            guard !Task.isCancelled, formalOwner == owner else { return }
+            // Check the old deadline before filtering out a team that may now be confirmed.
+            let due = teamWindow.remaining(until: nextTeamDeadline) == 0
+            let fetched = online && due ? try? await api.createdTeams() : nil
+            guard !Task.isCancelled, revision == teamRefresh, formalOwner == owner else { return }
             let now = Date()
+            if fetched != nil {
+                teamWindow.recordSuccess(at: now)
+            } else if due {
+                teamWindow.invalidate()
+            }
             createdTeams = TeamSchedule.activeCreatedTeams(fetched ?? createdTeams, now: now)
             teamOwner = owner
-            let expiry = createdTeams.compactMap { $0.lifecycle == "scheduled" ? $0.meetAt : $0.endsEta }.min()
-            // Recheck at the first deadline, and pick up changes from another device.
-            let interval = min(expiry?.timeIntervalSince(now) ?? 300, fetched == nil ? 60 : 300)
+            let remaining = teamWindow.remaining(at: now, until: nextTeamDeadline)
+            let retry = min(nextTeamDeadline?.timeIntervalSince(now) ?? 60, 60)
+            let interval = remaining > 0 ? remaining : retry
             do { try await Task.sleep(for: .seconds(max(1, interval))) }
             catch { return }
         }
     }
 
+    private var launchWake: LaunchWake {
+        LaunchWake(active: refreshLifecycle.active,
+                   reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)
+    }
+
     private struct LaunchWake: Equatable {
-        let phase: ScenePhase
+        let active: Bool
         let reachable: Bool?
     }
 
@@ -838,8 +898,13 @@ struct SupportMainCoordinatorView: View {
     @ViewBuilder
     private func homeDetail(_ destination: HomeRoute) -> some View {
         switch destination.item {
-        case .place(let place):
-            HikingDestinationDetailView(api: destinationAPI, initial: place, selectRoute: chooseRoute)
+        case .place(let place, let gallery):
+            let page = HikingDestinationDetailView(api: destinationAPI, initial: place, selectRoute: chooseRoute, homeGallery: gallery)
+            if destination.zoom {
+                page.navigationTransition(.zoom(sourceID: destination.item.id, in: homeTransition))
+            } else {
+                page
+            }
         case .nearby(let place):
             HikingDestinationRouteList(api: destinationAPI, destination: place, selectRoute: chooseRoute,
                                        filters: HikingDiscoveryRouteFilters(), nearby: true)

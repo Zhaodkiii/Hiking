@@ -255,7 +255,7 @@ struct ConversationPage: View {
                 } else if sharing.request != nil && room.teamEnded != true {
                     HikingLiveSharing(sharing: sharing).frame(maxWidth: 260).padding(.vertical, 4)
                 }
-                if !runtime.connected {
+                if runtime.connectionDelayed || runtime.offline {
                     connectionWarning
                         .preference(key: PageOfflineStatus.self, value: runtime.offline)
                 }
@@ -824,7 +824,10 @@ struct ChatRoomDetails: View {
         .navigationTitle(isPlace ? L10n.ui("地点群详情") : L10n.ui("队伍详情"))
         .navigationBarTitleDisplayMode(.inline)
         .tint(HikingDiscoveryStyle.forest)
-        .task { await load() }
+        .task(id: runtime.realtimeSuspended) {
+            if runtime.realtimeSuspended { people = [] }
+            else { await load() }
+        }
         .task(id: team.team?.routeVersionId ?? room.team?.routeVersionId) {
             guard let id = team.team?.routeVersionId ?? room.team?.routeVersionId, active else { return }
             if route?.versionId == id { return }

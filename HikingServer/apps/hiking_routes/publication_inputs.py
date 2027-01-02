@@ -31,6 +31,10 @@ class StrictInput(serializers.Serializer):
         return super().to_internal_value(data)
 
 
+class FavoriteStatusInput(StrictInput):
+    route_ids = UniqueUUIDList(min_length=1, max_length=50)
+
+
 class FileInput(StrictInput):
     file_id = serializers.UUIDField()
     path = serializers.CharField(max_length=120, trim_whitespace=False)

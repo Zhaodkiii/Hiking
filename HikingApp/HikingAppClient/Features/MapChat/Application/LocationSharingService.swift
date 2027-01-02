@@ -62,7 +62,7 @@ final class LocationSharingService {
         defer { stop() }
         try? await Task.sleep(for: .seconds(5))
         while !Task.isCancelled, socket != nil {
-            if needsSnapshot {
+            if !api.availability.backgrounded && needsSnapshot {
                 do {
                     let page: ChatAvatars = try await api.get("rooms/\(roomID)/avatar-shares/")
                     guard !Task.isCancelled, socket != nil else { return }

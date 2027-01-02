@@ -122,7 +122,7 @@ def calendar_data(v, place, user, *, admin=False):
     end = start + timedelta(days=v["days"])
     plaza = not admin and v.get("plaza", False)
     if plaza:
-        require(v["days"] <= 7, "DATE_RANGE")
+        require(v["days"] <= 30, "DATE_RANGE")
     detail = v["days"] == 1 or plaza
     hidden = excluded(user)
     counts = defaultdict(set)

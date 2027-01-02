@@ -178,6 +178,29 @@ nonisolated final class PlazaUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 4)
     }
 
+    @MainActor func testRouteOutings() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for empty in [false, true] {
+            app.launchArguments = ["-plaza-test", "-route-outings", "-AppleLanguages", "(zh-Hans)"]
+            if empty { app.launchArguments.append("-empty-week") }
+            app.launch()
+            let entry = empty ? app.buttons["place.create"] : app.buttons["timeline.select.0"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 35))
+            XCTAssertFalse(app.buttons["plaza.date"].exists)
+            XCTAssertFalse(app.staticTexts["timeline.empty"].exists)
+            XCTAssertFalse(app.buttons["timeline.select.1"].exists)
+            XCTAssertTrue(app.buttons["plaza.expand"].exists)
+            let proof = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            proof.name = empty ? "线路空状态" : "线路有同行"
+            proof.lifetime = .keepAlways
+            add(proof)
+            app.buttons["place.create"].tap()
+            XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     @MainActor func testEmptyWeek() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -185,7 +208,8 @@ nonisolated final class PlazaUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["timeline.empty"].waitForExistence(timeout: 35))
         XCTAssertFalse(app.buttons["timeline.all"].exists)
-        XCTAssertTrue(app.buttons["plaza.date"].isHittable)
+        XCTAssertFalse(app.buttons["plaza.date"].exists)
+        XCTAssertFalse(app.staticTexts["找同行"].exists)
         let create = app.buttons["place.create"]
         XCTAssertTrue(create.isHittable)
         let proof = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -213,6 +237,13 @@ nonisolated final class PlazaUITests: XCTestCase {
             add(item)
         }
         XCTAssertTrue(solo.isHittable)
+        XCTAssertFalse(app.staticTexts["找同行"].exists)
+        XCTAssertFalse(app.buttons["plaza.date"].exists)
+        let create = app.buttons["place.create"]
+        let summary = app.buttons["timeline.all"]
+        XCTAssertTrue(create.isHittable)
+        XCTAssertLessThan(summary.frame.maxX, create.frame.minX)
+        XCTAssertEqual(summary.frame.midY, create.frame.midY, accuracy: 2)
         capture("2D-地点详情")
         for (entry, label, name) in [(team,"申请加入","2D-队伍详情"),(solo,"聊聊并邀同行","2D-单人详情")] {
             entry.tap()
@@ -240,14 +271,9 @@ nonisolated final class PlazaUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["全部同行"].waitForExistence(timeout: 6))
         app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["plaza.date"].firstMatch.tap()
-        app.buttons["今天"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["timeline.empty"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["timeline.login"].isHittable)
-        capture("空状态-游客")
-        app.buttons["plaza.date"].firstMatch.tap()
-        app.buttons["未来 7 天"].firstMatch.tap()
-        XCTAssertTrue(team.waitForExistence(timeout: 8))
+        XCTAssertTrue(create.waitForExistence(timeout: 6))
+        create.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor func testDestinationLayout() throws {

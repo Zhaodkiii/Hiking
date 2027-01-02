@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 from hiking_plans.models import Participant, Plan
 from hiking_routes.models import Destination
 
-from .models import Inbox, Media, Room, TeamMember
+from .models import Inbox, Media, PrivateChange, Room, TeamMember
 from .socket import Socket, validators
 from .tasks import cleanup_locations
 from .urls import spec, validate
@@ -374,9 +374,15 @@ class ChatTests(Base, TestCase):
 class SocketTests(Base, TransactionTestCase):
     def test_socket(self):
         ticket = self.call("realtime-tickets/", {})
-        async_to_sync(self.exercise)(ticket["ticket"])
+        async_to_sync(self.exercise)(ticket["ticket"], "0")
 
-    async def exercise(self, ticket):
+    def test_ready_revision_is_account_scoped(self):
+        mine = PrivateChange.objects.create(user=self.a, kind="saved", entity_id=uid(), room_id=self.room.uuid)
+        PrivateChange.objects.create(user=self.b, kind="hidden", entity_id=uid(), room_id=self.room.uuid)
+        ticket = self.call("realtime-tickets/", {})
+        async_to_sync(self.exercise)(ticket["ticket"], str(mine.pk))
+
+    async def exercise(self, ticket, revision):
         socket = ApplicationCommunicator(
             Socket.as_asgi(), {"type": "websocket", "path": "/ws/v1/hiking/map-chat/"}
         )
@@ -395,7 +401,7 @@ class SocketTests(Base, TransactionTestCase):
         await socket.send_input(dict(type="websocket.connect"))
         self.assertEqual((await socket.receive_output())["type"], "websocket.accept")
         await frame("auth", ticket=ticket)
-        await read("ready")
+        self.assertEqual((await read("ready"))["private_revision"], revision)
         rid = str(self.room.uuid)
         await frame("subscribe", room_id=rid, visibility_revision=1, after="0")
         await read("subscribed")

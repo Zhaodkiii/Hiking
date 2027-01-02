@@ -14,6 +14,19 @@ struct HikingLiveRouteCards: View {
     @State private var position: String?
     @State private var isScrolling = false
     @State private var userScroll = false
+    @State private var publishedTarget: String?
+
+    private func publish(_ id: String) {
+        guard id != target, id == overview || routes.contains(where: { $0.versionId == id }) else { return }
+        publishedTarget = id
+        selectedID = id == overview ? nil : id
+    }
+
+    private func centeredID(_ geometry: ScrollGeometry, stride: CGFloat) -> String {
+        let offset = geometry.contentOffset.x + geometry.contentInsets.leading
+        let index = LiveCardPaging.centeredIndex(offset: offset, stride: stride, last: routes.count)
+        return index == 0 ? overview : routes[index - 1].versionId
+    }
 
     private let overview = "live-map-overview"
     private var target: String { selectedID ?? overview }
@@ -58,30 +71,23 @@ struct HikingLiveRouteCards: View {
                 else if routes.indices.contains(index - 1) { activate(routes[index - 1]) }
             })
             .onScrollPhaseChange { _, phase, context in
-                let offset = context.geometry.contentOffset.x + context.geometry.contentInsets.leading
-                #if DEBUG
-                if ProcessInfo.processInfo.environment["HOME_PAN_TRACE"] == "1" {
-                    print("LIVE_CARD", phase, page, offset, width)
-                }
-                #endif
                 isScrolling = phase != .idle && phase != .tracking
                 if phase == .interacting { userScroll = true }
-                guard phase == .idle, userScroll else { return }
+                // Keep the map fixed during tracking, dragging and interrupted deceleration.
+                guard userScroll, phase == .idle else { return }
                 userScroll = false
-                let paging = LiveCardPaging(current: page, last: routes.count, stride: width + 10)
-                let index = paging.landingPage(offset)
-                let id = index == 0 ? nil : routes[index - 1].versionId
-                if selectedID != id { selectedID = id }
-                if position != (id ?? overview) { position = id ?? overview }
+                publish(centeredID(context.geometry, stride: width + 10))
             }
             .onChange(of: target, initial: true) { previous, next in
-                guard position != next else { return }
+                // Never drive the scroll position back from a selection produced by this scroll.
+                defer { publishedTarget = nil }
+                guard publishedTarget != next, !userScroll, position != next else { return }
                 withAnimation(previous == next || reduceMotion ? nil : .snappy) { position = next }
             }
             .onChange(of: routes.map(\.versionId)) {
                 if let selectedID, !routes.contains(where: { $0.versionId == selectedID }) {
                     self.selectedID = nil
-                } else if !isScrolling {
+                } else if !isScrolling && !userScroll {
                     position = target
                 }
             }
@@ -257,22 +263,30 @@ struct HikingLiveRouteCards: View {
     }
 }
 
-/// Bound momentum to the neighbour of the committed page. The system
-/// still owns the pan, deceleration, interruption and accessibility scroll.
 struct LiveCardPaging: ScrollTargetBehavior {
     let current: Int
     let last: Int
     let stride: CGFloat
 
-    nonisolated func landingPage(_ proposed: CGFloat) -> Int {
-        guard stride > 0, proposed.isFinite else { return current }
-        let delta = proposed / stride - CGFloat(current)
-        guard abs(delta) > 0.25 else { return current }
-        return min(last, max(0, current + (delta > 0 ? 1 : -1)))
+    // Use the system's projected destination, not the last selected card, for long flings.
+    nonisolated func snapIndex(projected: CGFloat) -> Int {
+        guard stride > 0, projected.isFinite, last > 0 else { return 0 }
+        let delta = projected / stride - CGFloat(current)
+        if abs(delta) < 1 {
+            guard abs(delta) >= 0.36 else { return current }
+            return min(last, max(0, current + (delta > 0 ? 1 : -1)))
+        }
+        return Self.centeredIndex(offset: projected, stride: stride, last: last)
     }
 
     nonisolated func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        target.rect.origin.x = CGFloat(landingPage(target.rect.minX)) * stride
+        guard stride > 0 else { return }
+        target.rect.origin.x = CGFloat(snapIndex(projected: target.rect.minX)) * stride
+    }
+
+    nonisolated static func centeredIndex(offset: CGFloat, stride: CGFloat, last: Int) -> Int {
+        guard stride > 0, offset.isFinite, last > 0 else { return 0 }
+        return Int(min(CGFloat(last), max(0, (offset / stride).rounded())))
     }
 }
 

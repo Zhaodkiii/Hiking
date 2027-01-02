@@ -108,6 +108,28 @@ nonisolated final class HK30NotificationTests: XCTestCase {
             XCTFail("retired stores cannot reopen")
         } catch {}
     }
+    @MainActor func testWarmChatResumeSkipsOnlyRecentSuccessfulAutomaticNotificationReads() async {
+        var reads = 0
+        let session = makeSession { _ in
+            reads += 1
+            return self.page([])
+        }
+        defer { session.retire() }
+        await session.restore()
+        session.online = true
+        await session.refresh(retainedConnection: true)
+        session.verified = Date().addingTimeInterval(-8)
+        await session.refresh(retainedConnection: true)
+        XCTAssertEqual(reads, 1)
+        await session.refresh()
+        XCTAssertEqual(reads, 2)
+        await session.refresh(force: true, retainedConnection: true)
+        XCTAssertEqual(reads, 3)
+        session.verified = Date().addingTimeInterval(-31)
+        await session.refresh(retainedConnection: true)
+        XCTAssertEqual(reads, 4)
+    }
+
     @MainActor func testIncrementalSyncAndOneExpiredCursorReset() async throws {
         let url = URL(string: "https://example.invalid/")!
         let api = DestinationAPI(
@@ -244,6 +266,29 @@ extension HK30NotificationTests {
         try await db.merge(page([expired]), mode: "bootstrap")
         let empty = try await db.recent()
         XCTAssertTrue(empty.isEmpty)
+    }
+
+    @MainActor func testAutomaticPreferenceRefreshRetriesFailuresAndRespectsExplicitReads() async {
+        var reads = 0
+        let session = makeSession { command in
+            XCTAssertEqual(command.path, "preferences/")
+            reads += 1
+            if reads == 1 { throw URLError(.timedOut) }
+            return ["revision": .number(Int64(reads)), "values": ["in_app_banner": .flag(true)]]
+        }
+        defer { session.retire() }
+        await session.restore()
+        session.online = true
+        await session.refreshPreferences(ifStale: true)
+        await session.refreshPreferences(ifStale: true)
+        XCTAssertEqual(reads, 2)
+        await session.refreshPreferences(ifStale: true)
+        XCTAssertEqual(reads, 2)
+        await session.refreshPreferences()
+        XCTAssertEqual(reads, 3)
+        session.preferenceWindow.recordSuccess(at: .now.addingTimeInterval(-1801))
+        await session.refreshPreferences(ifStale: true)
+        XCTAssertEqual(reads, 4)
     }
 
     @MainActor func testMidPage410BootstrapKeepsReadQueueAndNewCursor() async throws {

@@ -93,3 +93,8 @@ xcuserdata/
 
 /marketing/animation/v10/complete/picker/
 /marketing/app-store/review/**/*.mp4
+
+# 引导动画本地制作素材与输出
+/design/onboarding/01/*
+!/design/onboarding/01/*.py
+!/design/onboarding/01/*.sh

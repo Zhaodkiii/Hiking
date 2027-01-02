@@ -14,38 +14,28 @@ struct OutingRoster: View {
     @State private var editor: OutingPerson?
     @State private var room: ChatRoom?
     @State private var target: OutingPerson?
-    @State private var creating = false
     @State private var showingPlans = false
     @State private var error: String?
     @State private var busy = false
-    @State private var visible = true
-    @State private var key = UUID().uuidString
     @State private var reload = 0
-    @State private var saved = false
     @State private var loadID = UUID()
     @Environment(\.scenePhase) private var phase
+    @State private var lifecycle = AppRefreshLifecycle()
     private var mine: OutingPerson? { data?.people.first(where: \.mine) }
     private var joined: Bool { data?.teams.contains { $0.member } == true }
 
     var body: some View {
         roster.toolbar(.hidden, for: .navigationBar)
-        .task(id: "\(reload)-\(phase)") { if phase == .active { await load() } }
+        .onChange(of: phase, initial: true) { _, phase in lifecycle.update(phase) }
+        .task(id: "\(reload)-\(lifecycle.active)") {
+            if lifecycle.active { await load() }
+        }
         .sheet(item: $editor) { person in
             NavigationStack {
                 OutingEditor(api: api, place: place, day: day, person: person, available: data?.routes) { date in
                     changed(date)
                     if date == day { data = nil; reload += 1 }
                 }
-            }
-        }
-        .sheet(isPresented: $creating, onDismiss: refreshTeams) {
-            NavigationStack {
-                HikingPlanEditorView(api: api, initialRoute: initialRoute, initialPlace: place, initialDay: day)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(L10n.ui("关闭")) { creating = false }
-                        }
-                    }
             }
         }
         .navigationDestination(isPresented: $showingPlans) {
@@ -112,7 +102,10 @@ struct OutingRoster: View {
                     }.padding()
                 }.refreshable { await load() }
                 feedback.padding(.horizontal)
-                registration(data).padding(.horizontal).padding(.bottom, 8)
+                if api.accountID == nil {
+                    Button(L10n.ui("登录查看同行")) { dismiss(); planning.signIn() }
+                        .buttonStyle(OutingButton()).padding(.horizontal).padding(.bottom, 8)
+                }
             } else {
                 feedback.frame(maxWidth: .infinity)
                 Spacer()
@@ -148,28 +141,6 @@ struct OutingRoster: View {
         }
     }
 
-    @ViewBuilder private func registration(_ data: OutingData) -> some View {
-        if api.accountID == nil {
-            Button(L10n.ui("登录查看同行")) { dismiss(); planning.signIn() }.buttonStyle(OutingButton())
-        } else if day >= OutingClock.today {
-            let canRegister = mine == nil && !joined && data.days.first?.myPair == nil
-            if canRegister {
-                Toggle(L10n.ui("公开单人登记"), isOn: $visible).font(.subheadline).tint(Color.outingGreen)
-                    .onChange(of: visible) { key = UUID().uuidString }
-                Text(visible ? L10n.ui("公开后，登录用户可查看你的行程并私聊邀请你。") : L10n.ui("仅自己可见，只计入预计人数。"))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
-                if canRegister {
-                    Button(L10n.ui("单人前往")) { Task { await register() } }
-                        .buttonStyle(OutingButton(secondary: true)).accessibilityIdentifier("outing.register")
-                }
-                Button(L10n.ui("发起计划")) { creating = true }.buttonStyle(OutingButton())
-                    .accessibilityIdentifier("outing.createTeam")
-            }
-        }
-    }
-
     @ViewBuilder private func peopleList(_ data: OutingData) -> some View {
         let matching = people(data)
         if let mine = matching.first(where: \.mine) {
@@ -185,21 +156,6 @@ struct OutingRoster: View {
         } else if matching.isEmpty {
             Text(api.accountID == nil ? L10n.ui("登录后查看单人名单") : L10n.ui("暂无公开的单人出行")).foregroundStyle(.secondary).font(.subheadline)
         }
-    }
-
-    private func register() async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            try await api.outing("solo", .init(destinationId: place.id, day: OutingClock.wire.string(from: day),
-                                                routeId: initialRoute?.versionId, visible: visible, invites: visible), key: key)
-            key = UUID().uuidString
-            saved = true
-            data = nil
-            changed(day)
-            reload += 1
-        } catch { self.error = outingError(error) }
     }
 
     private func refreshTeams() {
@@ -278,9 +234,8 @@ struct OutingRoster: View {
                                            registered: people(result).contains(where: \.mine))
             }
             data = result
-            saved = false
         }
-        catch { if !Task.isCancelled && request == loadID { self.error = saved ? L10n.ui("已登记，名单刷新失败") : outingError(error) } }
+        catch { if !Task.isCancelled && request == loadID { self.error = outingError(error) } }
     }
 
     private func direct(_ person: OutingPerson) async {

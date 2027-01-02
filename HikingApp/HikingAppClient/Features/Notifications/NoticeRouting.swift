@@ -4,7 +4,7 @@ struct NoticeWake: Hashable {
     let owner: Int64?
     let login: Date?
     let ready: Bool
-    let phase: ScenePhase
+    let foreground: Bool
     let online: Bool
     let reachable: Bool
 }

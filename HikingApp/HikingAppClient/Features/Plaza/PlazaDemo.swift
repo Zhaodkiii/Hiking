@@ -2,6 +2,13 @@
 import SwiftUI
 import CoreLocation
 
+// Keep demo actions local while exposing the same feedback that real views send.
+@MainActor @Observable
+private final class PlazaDemoFeedback: NotificationClient {
+    var notice: NotificationIntent?
+    func publish(_ intent: NotificationIntent) { notice = intent }
+}
+
 /// Local fixtures only, isolated from authenticated application services.
 struct PlazaDemo: View {
     static let castStudy = ProcessInfo.processInfo.arguments.contains("-plaza-test") && ProcessInfo.processInfo.arguments.contains("-cast-study")
@@ -14,6 +21,7 @@ struct PlazaDemo: View {
     private let visits: [PlazaVisit]
     private let routes: [HikingPublishedRoute]
     @State private var allRoutes = false
+    @State private var feedback = PlazaDemoFeedback()
     @State private var page: CGFloat = 0
     @State private var focus: Int?
     @State private var runtime: ChatRuntime
@@ -42,7 +50,7 @@ struct PlazaDemo: View {
         let mine = flags.contains("-my-outings")
         var entries = [PlazaVisit]()
         for i in 0..<6 {
-            let date = OutingClock.add(i+1,to:OutingClock.today)
+            let date = OutingClock.add(flags.contains("-route-outings") ? 29 + i : i + 1, to: OutingClock.today)
             let day = OutingClock.wire.string(from:date)
             var team = OutingData.Listing(id:"team\(i)",title:Self.castStudy ? "飞屋探险队" : ["湖畔摄影","柳下晨走","赏花小队"][i%3],departure:"07:30",
                 routeTitle:"环湖线",day:day,area:"南门集合",routeId:"v0",size:Self.castStudy ? 4 : 3+i%2,capacity:5,member:mine,pending:false)
@@ -72,7 +80,16 @@ struct PlazaDemo: View {
 
     var body: some View {
         Group {
-            if flags.contains("-wardrobe") {
+            if flags.contains("-route-outings") {
+                NavigationStack {
+                    ScrollView {
+                        PlazaWindow(api: api, place: place, routes: [routes[0]], selectRoute: nil,
+                                    sample: visits, routeVersion: routes[0].versionId, overview: {
+                            HikingRouteDetailContent(route: routes[0], api: api).overview(hasHeader: true)
+                        })
+                    }
+                }
+            } else if flags.contains("-wardrobe") {
                 NavigationStack { TrailWardrobe(api:nil) }
             } else if !flags.contains("-team") && !flags.contains("-solo") {
                 NavigationStack {
@@ -94,6 +111,11 @@ struct PlazaDemo: View {
                     },reload:{})
             }
         }.environment(runtime).tint(.outingGreen)
+            .environment(\.appFeedback, AppFeedback(client: feedback))
+            .alert(feedback.notice?.title ?? L10n.ui("本地演示"),
+                   isPresented: Binding(get: { feedback.notice != nil }, set: { if !$0 { feedback.notice = nil } })) {
+                Button(L10n.ui("确定"), role: .cancel) { feedback.notice = nil }
+            } message: { Text(feedback.notice?.message ?? "") }
     }
 }
 #endif

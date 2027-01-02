@@ -7,6 +7,9 @@ struct ChatAPI {
     @MainActor final class Availability {
         var disabled = false
         var localOnly = false
+        // Shared only by the runtime's chat and position feeds for this account.
+        let sockets = NSHashTable<ChatSocket>.weakObjects()
+        var backgrounded = false
         var epoch = UUID()
         var onDisable: (() -> Void)?
     }

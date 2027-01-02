@@ -410,7 +410,7 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         let photoPins = map.annotations.compactMap { $0 as? HikingWaypointAnnotation }
         XCTAssertEqual(Set(photoPins.map(\.waypoint.id)), Set(photos.map(\.id)))
         for pin in photoPins {
-            XCTAssertEqual(layer.view(for: pin, on: map)?.clusteringIdentifier, "hiking-waypoint-photos")
+            XCTAssertEqual(layer.view(for: pin, on: map)?.clusteringIdentifier, "hiking-waypoints")
         }
         let photoGroup = MKClusterAnnotation(memberAnnotations: photoPins)
         let photoMarker = try XCTUnwrap(layer.view(for: photoGroup, on: map) as? MKMarkerAnnotationView)
@@ -419,6 +419,16 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         XCTAssertTrue(map.annotations.contains { ($0.title ?? nil) == (L10n.usesChinese ? "附近 4 个沿途标记" : "Nearby markers: 4") })
         layer.selectCluster(photoGroup, on: map)
         XCTAssertEqual(selected, photos.map(\.id))
+
+        let nearby = try XCTUnwrap(map.annotations.first { ($0.title ?? nil) == (L10n.usesChinese ? "附近 4 个沿途标记" : "Nearby markers: 4") })
+        let mixed = MKClusterAnnotation(memberAnnotations: [nearby] + photoPins)
+        let thumbnail = try XCTUnwrap(layer.view(for: mixed, on: map) as? WaypointPhotoPin)
+        let badge = try XCTUnwrap(thumbnail.subviews.flatMap { $0.subviews }.compactMap { $0 as? UILabel }.first)
+        XCTAssertEqual(badge.text, "7")
+        XCTAssertLessThan(badge.frame.midY, thumbnail.bounds.midY)
+        XCTAssertGreaterThan(badge.frame.midX, thumbnail.bounds.midX)
+        layer.selectCluster(mixed, on: map)
+        XCTAssertEqual(selected, ["0", "photo-0", "1", "photo-1", "2", "photo-2", "3"])
     }
 
     @MainActor func testResumeDoesNotRequestTwoTrackingAnimations() async throws {

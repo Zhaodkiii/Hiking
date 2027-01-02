@@ -43,33 +43,3 @@ nonisolated final class PublicRoutePin: MKPointAnnotation {
         return view
     }
 }
-
-struct PublicRouteStopSheet: View {
-    let selection: PublicRouteStops
-    let api: DestinationAPI
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(HikingRoutePublicContent.ordered(selection.points)) { point in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(point.name).font(.title3.bold())
-                            if let mileage = point.mileage { Text(mileage).font(.subheadline).foregroundStyle(.secondary) }
-                            if let note = point.description, !note.isEmpty { Text(note) }
-                            HikingRoutePhotoStrip(api: api, route: selection.route,
-                                                  photos: point.photos, title: point.name, panoramic: true)
-                        }
-                        if selection.points.count > 1 { Divider() }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-            }
-            .navigationTitle(selection.route.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("完成")) { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        .tint(.outingGreen)
-    }
-}
